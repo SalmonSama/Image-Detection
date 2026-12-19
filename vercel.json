@@ -1,5 +1,4 @@
 {
-  "version": 2,
-  "buildCommand": "",
+  "buildCommand": null,
   "outputDirectory": "rust-web/static"
 }
