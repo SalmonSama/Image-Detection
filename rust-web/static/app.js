@@ -65,13 +65,13 @@ async function checkBackendHealth() {
     setBackendBadge(
       "online",
       `🟢 ${j.engine || "Online"}`,
-      API_BASE ? `เชื่อมต่อ: ${API_BASE}` : "เชื่อมต่อ Local Backend (same-origin)"
+      API_BASE ? `Connected: ${API_BASE}` : "Connected to Local Backend (same-origin)"
     );
     return true;
   } catch {
     const hint = API_BASE
-      ? `ติดต่อ ${API_BASE} ไม่ได้ (ตรวจสอบว่า Tunnel/Backend ยังเปิดอยู่)`
-      : "ถ้าเปิดบน Vercel ให้ใส่ URL ของ Cloudflare Tunnel หรือ HF Space ด้านบน แล้วกด Connect";
+      ? `Cannot reach ${API_BASE} (verify the tunnel/backend is running)`
+      : "If hosted on Vercel, enter your Cloudflare Tunnel or HF Space URL above and click Connect";
     setBackendBadge("offline", "🔴 Offline", hint);
     return false;
   }
@@ -200,7 +200,7 @@ function syncOnnxLock() {
     const fixed = opt.dataset.imgsz || "640";
     $("imgszSelect").value = String(fixed);
     $("imgszSelect").disabled = true;
-    $("imgszHint").textContent = `ONNX ถูกล็อกขนาดอินพุตไว้ที่ ${fixed}×${fixed}`;
+    $("imgszHint").textContent = `ONNX input size is fixed at ${fixed}×${fixed}`;
   } else {
     $("imgszSelect").disabled = false;
     $("imgszHint").textContent = "";
@@ -211,9 +211,9 @@ async function loadAppData() {
   const healthy = await checkBackendHealth();
   if (!healthy) {
     $("winnerSidebarCard").innerHTML =
-      `⚠️ ยังไม่เชื่อมต่อ Backend<br/><small>กรุณาใส่ URL ของ Cloudflare Tunnel หรือ Hugging Face Space ในกล่อง <b>Backend Connection</b></small>`;
+      `⚠️ Backend not connected<br/><small>Enter your Cloudflare Tunnel or Hugging Face Space URL in <b>Backend Connection</b></small>`;
     $("projectVideosGrid").innerHTML =
-      `<div class="card">⚠️ ไม่สามารถเชื่อมต่อ Rust Backend ได้ กรุณากรอก URL ใน <strong>Backend Connection</strong> ด้านซ้าย หรือเปิดเซิร์ฟเวอร์ในเครื่อง</div>`;
+      `<div class="card">⚠️ Cannot connect to the Rust backend. Enter the backend URL in <strong>Backend Connection</strong> on the left or start the local server.</div>`;
     return;
   }
 
@@ -280,7 +280,7 @@ function renderProjectVideos() {
   const grid = $("projectVideosGrid");
   const vids = appOverview.project_videos || [];
   if (!vids.length) {
-    grid.innerHTML = `<div class="card">ไม่พบไฟล์วิดีโอในโฟลเดอร์ <code>video/</code></div>`;
+    grid.innerHTML = `<div class="card">No video files found in the <code>video/</code> folder</div>`;
     return;
   }
   grid.innerHTML = vids
@@ -319,7 +319,7 @@ window.startVideoJob = async function ({ projectVideo = null, file = null, force
   const box = $("videoProgressBox");
   box.hidden = false;
   box.classList.remove("success", "error");
-  $("videoProgressTitle").textContent = `กำลังประมวลผล ${projectVideo || file.name}${forceTiled ? " (High-Recall CCTV)" : ""}...`;
+  $("videoProgressTitle").textContent = `Processing ${projectVideo || file.name}${forceTiled ? " (High-Recall CCTV)" : ""}...`;
   $("videoProgressPct").textContent = "1%";
   $("videoProgressFill").style.width = "1%";
   $("videoProgressMsg").textContent = "Submitting job to Rust backend...";
@@ -329,7 +329,7 @@ window.startVideoJob = async function ({ projectVideo = null, file = null, force
   const data = await res.json();
   if (!data.ok) {
     box.classList.add("error");
-    $("videoProgressTitle").textContent = "❌ เริ่มงานไม่สำเร็จ";
+    $("videoProgressTitle").textContent = "❌ Failed to start job";
     $("videoProgressMsg").textContent = data.error || "Unknown error";
     return;
   }
@@ -346,8 +346,8 @@ function pollVideoJob(jobId) {
         if (missCount > 15) {
           clearInterval(videoPollTimer);
           $("videoProgressBox").classList.add("error");
-          $("videoProgressTitle").textContent = "❌ ไม่พบสถานะงาน";
-          $("videoProgressMsg").textContent = "ไม่สามารถอ่านสถานะจากเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง";
+          $("videoProgressTitle").textContent = "❌ Job status not found";
+          $("videoProgressMsg").textContent = "Unable to read status from the server. Please try again.";
         }
         return;
       }
@@ -362,14 +362,14 @@ function pollVideoJob(jobId) {
         clearInterval(videoPollTimer);
         $("videoProgressBox").classList.remove("error");
         $("videoProgressBox").classList.add("success");
-        $("videoProgressTitle").textContent = `✅ เสร็จสมบูรณ์: ${j.source_name}`;
+        $("videoProgressTitle").textContent = `✅ Completed: ${j.source_name}`;
         renderVideoResult(j);
       } else if (j.state === "error") {
         clearInterval(videoPollTimer);
         $("videoProgressBox").classList.remove("success");
         $("videoProgressBox").classList.add("error");
-        $("videoProgressTitle").textContent = "❌ เกิดข้อผิดพลาดในการประมวลผลวิดีโอ";
-        $("videoProgressMsg").textContent = j.message || "เกิดข้อผิดพลาดระหว่างประมวลผล";
+        $("videoProgressTitle").textContent = "❌ Video processing error";
+        $("videoProgressMsg").textContent = j.message || "An error occurred while processing the video";
       }
     } catch (err) {
       console.error("pollVideoJob transient error:", err);
@@ -438,7 +438,7 @@ async function handleImageUploads(e) {
   const files = [...e.target.files];
   if (!files.length) return;
   const container = $("imageResultsContainer");
-  container.innerHTML = `<div class="note">กำลังประมวลผล ${files.length} ภาพ...</div>`;
+  container.innerHTML = `<div class="note">Processing ${files.length} image(s)...</div>`;
 
   const blocks = [];
   for (const file of files) {
@@ -450,7 +450,7 @@ async function handleImageUploads(e) {
     }
     const predUrl = `data:image/png;base64,${data.annotated_b64}`;
     const alertHtml = data.crowd_alert
-      ? `<div class="alert-banner">⚠️ Crowd Alert: พบ ${data.count} คนใน ${file.name}</div>`
+      ? `<div class="alert-banner">⚠️ Crowd Alert: ${data.count} people detected in ${file.name}</div>`
       : "";
     const rows = (data.detections || [])
       .map(d => `<tr><td>#${d.id}</td><td>${d.class_name}</td><td>${(d.confidence * 100).toFixed(1)}%</td><td>[${d.bbox.join(", ")}]</td><td>${d.width_px.toFixed(0)}×${d.height_px.toFixed(0)}</td><td>${d.area_pct}%</td></tr>`)
@@ -495,7 +495,7 @@ async function startWebcam() {
     $("webcamLiveBtn").hidden = false;
     $("webcamStopBtn").hidden = false;
   } catch (err) {
-    alert("ไม่สามารถเปิดกล้องได้: " + err.message);
+    alert("Unable to access webcam: " + err.message);
   }
 }
 
@@ -510,7 +510,7 @@ async function captureWebcamFrame() {
   const data = await predictBlob(blob, "webcam.jpg");
   if (data.ok) {
     $("webcamResultImg").src = `data:image/png;base64,${data.annotated_b64}`;
-    $("webcamStats").textContent = `พบ ${data.count} คน | ${data.inference_ms.toFixed(1)} ms | Avg Conf ${(data.avg_conf * 100).toFixed(1)}%`;
+    $("webcamStats").textContent = `Detected ${data.count} people | ${data.inference_ms.toFixed(1)} ms | Avg Conf ${(data.avg_conf * 100).toFixed(1)}%`;
   }
 }
 
@@ -582,7 +582,7 @@ async function runTestCompare() {
 async function runBatchPreview() {
   const c = getControls();
   const grid = $("batchGrid");
-  grid.innerHTML = `<div class="muted">กำลังทดสอบ 6 ภาพ...</div>`;
+  grid.innerHTML = `<div class="muted">Running batch preview on 6 images...</div>`;
   const subset = testImages.slice(0, 6);
   const cards = [];
   for (const filename of subset) {
@@ -615,8 +615,8 @@ function renderDatasetSection() {
 
   $("datasetKpis").innerHTML = [
     kpiHtml("Total Images", String(ds.total_images), "416 × 416 px (Auto-Orient)", ""),
-    kpiHtml("Active Classes", `${ds.nc} (Person)`, "จาก 5 คลาสเดิม (ตัด 4)", "purple"),
-    kpiHtml("Annotations", ds.total_annotations.toLocaleString(), `เฉลี่ย ${ds.avg_boxes_per_image} กล่อง/ภาพ`, "emerald"),
+    kpiHtml("Active Classes", `${ds.nc} (Person)`, "From 5 original classes (4 dropped)", "purple"),
+    kpiHtml("Annotations", ds.total_annotations.toLocaleString(), `Avg ${ds.avg_boxes_per_image} boxes/image`, "emerald"),
     kpiHtml("Augmentation", "None", "No augmentations applied", "sky"),
   ].join("");
 
@@ -749,19 +749,19 @@ function renderExportSection() {
   $("exportCards").innerHTML = `
     <div class="card">
       <h3>PyTorch Weights (models/best.pt)</h3>
-      <p class="muted">ขนาดไฟล์: <b>${pt ? pt.size_mb.toFixed(2) : "-"} MB</b> • ปรับ imgsz ได้ยืดหยุ่น</p>
+      <p class="muted">File size: <b>${pt ? pt.size_mb.toFixed(2) : "-"} MB</b> • Flexible imgsz</p>
       <a class="btn btn-primary" href="${apiUrl('/models/best.pt')}" download="people_yolo26_best.pt">⬇️ Download best.pt</a>
     </div>
     <div class="card">
       <h3>Exported ONNX (models/best.onnx)</h3>
-      <p class="muted">ขนาดไฟล์: <b>${onnx ? onnx.size_mb.toFixed(2) : "-"} MB</b> • Fixed imgsz=${appOverview.onnx_imgsz}px</p>
+      <p class="muted">File size: <b>${onnx ? onnx.size_mb.toFixed(2) : "-"} MB</b> • Fixed imgsz=${appOverview.onnx_imgsz}px</p>
       <a class="btn btn-accent" href="${apiUrl('/models/best.onnx')}" download="people_yolo26_best.onnx">⬇️ Download best.onnx</a>
     </div>
   `;
 }
 
 async function runBenchmark() {
-  $("benchmarkResult").innerHTML = `<div class="muted">กำลังวัดความเร็ว PyTorch และ ONNX บน CPU...</div>`;
+  $("benchmarkResult").innerHTML = `<div class="muted">Benchmarking PyTorch and ONNX latency on CPU...</div>`;
   const res = await fetch(apiUrl("/api/benchmark"), { method: "POST" });
   const data = await res.json();
   if (!data.ok) {
