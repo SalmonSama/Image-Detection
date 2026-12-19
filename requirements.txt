@@ -1,0 +1,11 @@
+ultralytics
+streamlit
+plotly
+pandas
+numpy
+pillow
+onnx
+onnxslim
+onnxruntime
+imageio-ffmpeg
+PyYAML

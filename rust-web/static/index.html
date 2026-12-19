@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>People Detection Web App — Rust + YOLO26</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="config.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="layout">
+    <!-- Sidebar Controls -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <span class="rust-badge">🦀 RUST • AXUM</span>
+        <h2>⚙️ Model Controls</h2>
+        <p class="muted">YOLO26 High-Recall People Detection</p>
+      </div>
+
+      <div class="control-group">
+        <label for="modelSelect">เลือกโมเดล (Model)</label>
+        <select id="modelSelect"></select>
+      </div>
+
+      <div class="control-group">
+        <label for="confSlider">Confidence Threshold <strong id="confVal">0.25</strong></label>
+        <input type="range" id="confSlider" min="0.05" max="0.95" step="0.05" value="0.25" />
+        <small class="hint">ลดค่าเหลือ 0.15–0.20 ถ้าต้องการจับคนไกล/นั่งในที่มืดเพิ่ม</small>
+      </div>
+
+      <div class="control-group">
+        <label for="iouSlider">IoU Threshold (NMS) <strong id="iouVal">0.45</strong></label>
+        <input type="range" id="iouSlider" min="0.10" max="0.95" step="0.05" value="0.45" />
+      </div>
+
+      <div class="control-group">
+        <label for="imgszSelect">Inference Image Size (imgsz)</label>
+        <select id="imgszSelect">
+          <option value="416">416 × 416 (Fast)</option>
+          <option value="512">512 × 512 (Balanced)</option>
+          <option value="640" selected>640 × 640 (Recommended)</option>
+          <option value="960">960 × 960 (Max Detail / Slow)</option>
+        </select>
+        <small id="imgszHint" class="hint"></small>
+      </div>
+
+      <div class="control-group toggle-card">
+        <label class="checkbox-row">
+          <input type="checkbox" id="tiledToggle" />
+          <span><strong>🔭 High-Recall CCTV Mode</strong><br /><small>2×2 Overlapping Tiles + NMS (เหมาะกับกล้องวงจรปิด/คนตัวเล็ก)</small></span>
+        </label>
+      </div>
+
+      <hr class="divider" />
+
+      <div class="control-group">
+        <label for="crowdSlider">แจ้งเตือนเมื่อพบคน ≥ <strong id="crowdVal">5</strong></label>
+        <input type="range" id="crowdSlider" min="1" max="30" step="1" value="5" />
+      </div>
+
+      <div class="control-group">
+        <label for="thicknessSlider">ความหนาเส้นกรอบ <strong id="thicknessVal">2</strong> px</label>
+        <input type="range" id="thicknessSlider" min="1" max="6" step="1" value="2" />
+      </div>
+
+      <div class="control-group">
+        <label class="checkbox-row">
+          <input type="checkbox" id="showLabelsToggle" checked />
+          <span>แสดงชื่อคลาส &amp; ID</span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="showConfToggle" checked />
+          <span>แสดงค่าความมั่นใจ (%)</span>
+        </label>
+      </div>
+
+      <div id="winnerSidebarCard" class="winner-mini-card">
+        กำลังโหลดข้อมูลโมเดล...
+      </div>
+
+      <hr class="divider" />
+
+      <div class="backend-card">
+        <div class="backend-head">
+          <span>🌐 Backend Connection</span>
+          <span id="backendStatusBadge" class="status-badge">Checking...</span>
+        </div>
+        <input
+          type="url"
+          id="apiBaseInput"
+          class="api-input"
+          placeholder="https://xxx.trycloudflare.com"
+          autocomplete="off"
+        />
+        <div class="api-btn-row">
+          <button type="button" id="apiConnectBtn" class="btn-mini btn-mini-primary">Connect</button>
+          <button type="button" id="apiResetBtn" class="btn-mini btn-mini-secondary">Local</button>
+        </div>
+        <small id="backendHint" class="hint">เว้นว่างสำหรับ Local Mode หรือใส่ URL ของ Cloudflare Tunnel / HF Space</small>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main">
+      <header class="hero">
+        <div class="hero-top">
+          <div>
+            <h1>👥 People Detection Web App — YOLO26</h1>
+            <p class="hero-sub">
+              BOI-STEM++ / SUT Team-based Hands-on Project • Backend เขียนด้วย <strong>Rust (Axum + Tokio)</strong>
+              พร้อม High-Recall CCTV Tuning และโฟลเดอร์ <code>video/</code> ในโปรเจกต์
+            </p>
+          </div>
+          <span class="hero-rust-pill">🦀 Powered by Rust</span>
+        </div>
+        <div class="hero-pills" id="heroPills">
+          <span class="pill">📊 People Dataset: 471 Images</span>
+          <span class="pill">Train 69% • Valid 19% • Test 12%</span>
+          <span class="pill">Class: Person (nc=1)</span>
+          <a class="pill" href="https://universe.roboflow.com/capstone-ssbpj/people-fycjl/dataset/1" target="_blank" rel="noreferrer">🔗 Roboflow Universe v1</a>
+        </div>
+      </header>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="video">🎬 Video Detection (video/)</button>
+        <button class="tab" data-tab="infer">🎯 Image &amp; Live Webcam</button>
+        <button class="tab" data-tab="test">🧪 Test Set Explorer (57)</button>
+        <button class="tab" data-tab="dataset">📊 Dataset Overview (471)</button>
+        <button class="tab" data-tab="train">🔬 Training &amp; Tuning</button>
+        <button class="tab" data-tab="export">📦 Model Export &amp; Workflow</button>
+      </nav>
+
+      <!-- TAB: VIDEO DETECTION -->
+      <section id="tab-video" class="tab-panel active">
+        <div class="note">
+          เลือกวิดีโอจากโฟลเดอร์ <code>video/</code> ด้านล่างเพื่อตรวจจับบุคคลได้ใน 1 คลิก หรืออัปโหลดไฟล์วิดีโอของคุณเอง
+          (แนะนำเปิด <strong>High-Recall CCTV Mode</strong> และลด Confidence เป็น <code>0.15–0.20</code> สำหรับกล้องวงจรปิดระยะไกล/กลางคืนอย่าง <code>video1.mp4</code>)
+        </div>
+
+        <div class="video-controls-bar">
+          <div class="inline-field">
+            <label for="strideSelect">Frame Stride (ความเร็ว CPU):</label>
+            <select id="strideSelect">
+              <option value="1">Every frame (1 • ช้าสุด/ละเอียดสุด)</option>
+              <option value="2">Every 2nd frame (2)</option>
+              <option value="3" selected>Every 3rd frame (3 • แนะนำ)</option>
+              <option value="5">Every 5th frame (5 • เร็วสุด)</option>
+            </select>
+          </div>
+          <label class="inline-upload-btn">
+            📤 อัปโหลดวิดีโอใหม่ (.mp4/.avi/.mov)
+            <input type="file" id="customVideoInput" accept="video/*" hidden />
+          </label>
+          <span id="customVideoName" class="muted"></span>
+          <button id="runCustomVideoBtn" class="btn btn-primary" hidden>🚀 Detect Custom Video</button>
+        </div>
+
+        <h3 class="section-heading">📂 วิดีโอในโฟลเดอร์ <code>video/</code></h3>
+        <div id="projectVideosGrid" class="video-cards-grid"></div>
+
+        <div id="videoProgressBox" class="progress-box" hidden>
+          <div class="progress-header">
+            <strong id="videoProgressTitle">กำลังประมวลผลวิดีโอ...</strong>
+            <span id="videoProgressPct">0%</span>
+          </div>
+          <div class="progress-track"><div id="videoProgressFill" class="progress-fill"></div></div>
+          <div id="videoProgressMsg" class="muted small"></div>
+        </div>
+
+        <div id="videoResultBox" hidden>
+          <hr class="divider" />
+          <div class="kpi-grid cols-4" id="videoKpis"></div>
+          <div class="grid-video-result">
+            <div class="card">
+              <h3>Annotated Output (H.264 MP4)</h3>
+              <video id="videoResultPlayer" controls playsinline class="player-video"></video>
+              <div class="btn-row">
+                <a id="downloadVideoBtn" class="btn btn-primary" download>⬇️ Download Annotated MP4</a>
+                <a id="downloadVideoCsvBtn" class="btn btn-secondary" download>⬇️ Download Frame Log CSV</a>
+              </div>
+            </div>
+            <div class="card">
+              <h3>People Count Timeline</h3>
+              <div class="chart-wrap"><canvas id="videoTimelineChart"></canvas></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: IMAGE & LIVE WEBCAM -->
+      <section id="tab-infer" class="tab-panel">
+        <div class="note">
+          อัปโหลดรูปภาพ (เดี่ยวหรือหลายภาพ) หรือเปิดกล้องเว็บแคมแบบ <strong>Real-time</strong> เพื่อตรวจจับบุคคลและส่งออกผลลัพธ์ PNG / CSV / JSON
+        </div>
+
+        <div class="submode-bar">
+          <label class="inline-upload-btn">
+            📁 เลือกรูปภาพ (.jpg, .png, .webp)
+            <input type="file" id="imageUploadInput" accept="image/*" multiple hidden />
+          </label>
+          <button id="webcamStartBtn" class="btn btn-primary">📷 เปิดกล้องสด (Start Webcam)</button>
+          <button id="webcamSnapBtn" class="btn btn-secondary" hidden>📸 ตรวจจับภาพนิ่ง</button>
+          <button id="webcamLiveBtn" class="btn btn-accent" hidden>▶️ Auto Real-time</button>
+          <button id="webcamStopBtn" class="btn btn-danger" hidden>⏹️ ปิดกล้อง</button>
+        </div>
+
+        <div id="webcamArea" class="grid-2" hidden>
+          <div class="card">
+            <h3>Live Camera Feed</h3>
+            <video id="webcamVideo" autoplay playsinline muted class="player-video"></video>
+          </div>
+          <div class="card">
+            <h3>Detection Result</h3>
+            <img id="webcamResultImg" class="preview-img" alt="Webcam Detection" />
+            <div id="webcamStats" class="small muted"></div>
+          </div>
+        </div>
+
+        <div id="imageResultsContainer"></div>
+      </section>
+
+      <!-- TAB: TEST SET EXPLORER -->
+      <section id="tab-test" class="tab-panel">
+        <div class="toolbar">
+          <button id="testPrevBtn" class="btn btn-secondary">⬅️ Prev</button>
+          <button id="testNextBtn" class="btn btn-secondary">Next ➡️</button>
+          <button id="testRandBtn" class="btn btn-secondary">🎲 Random</button>
+          <select id="testImageSelect" class="flex-1"></select>
+          <button id="testRunBtn" class="btn btn-primary">🔍 Inspect</button>
+        </div>
+        <div id="testKpis" class="kpi-grid cols-6"></div>
+        <div class="grid-2">
+          <div class="card">
+            <h3>Ground Truth (Roboflow Labels — Emerald)</h3>
+            <img id="testGtImg" class="preview-img" alt="Ground Truth" />
+          </div>
+          <div class="card">
+            <h3>Model Prediction (Orange / Violet)</h3>
+            <img id="testPredImg" class="preview-img" alt="Model Prediction" />
+          </div>
+        </div>
+        <div class="card mt-1">
+          <div class="card-head">
+            <h3>Batch Test Preview (เหมือน Lecture Slide 51)</h3>
+            <button id="batchPreviewBtn" class="btn btn-secondary">▶️ Run Batch (6 Images)</button>
+          </div>
+          <div id="batchGrid" class="gallery-grid cols-3"></div>
+        </div>
+      </section>
+
+      <!-- TAB: DATASET OVERVIEW -->
+      <section id="tab-dataset" class="tab-panel">
+        <div id="datasetNote" class="note"></div>
+        <div id="datasetKpis" class="kpi-grid cols-4"></div>
+        <div class="card mt-1">
+          <h3>การแบ่งชุดข้อมูล (Dataset Split)</h3>
+          <div id="splitBar" class="split-bar"></div>
+          <div id="splitKpis" class="kpi-grid cols-3"></div>
+        </div>
+        <div class="grid-2 mt-1">
+          <div class="card">
+            <h3>สัดส่วนภาพตาม Split</h3>
+            <div class="chart-wrap"><canvas id="splitDonutChart"></canvas></div>
+          </div>
+          <div class="card">
+            <h3>การกระจายจำนวนคนต่อภาพ (Boxes per Image)</h3>
+            <div class="chart-wrap"><canvas id="bpiBarChart"></canvas></div>
+          </div>
+        </div>
+        <div class="card mt-1">
+          <div class="card-head">
+            <h3>ตัวอย่างภาพในชุดข้อมูล</h3>
+            <div class="inline-field">
+              <label for="gallerySplitSelect">Split:</label>
+              <select id="gallerySplitSelect">
+                <option value="train">train (326)</option>
+                <option value="valid">valid (88)</option>
+                <option value="test">test (57)</option>
+              </select>
+            </div>
+          </div>
+          <div id="datasetGalleryGrid" class="gallery-grid cols-3"></div>
+        </div>
+      </section>
+
+      <!-- TAB: TRAINING & TUNING -->
+      <section id="tab-train" class="tab-panel">
+        <div id="winnerBanner" class="note"></div>
+        <div id="trainKpis" class="kpi-grid cols-4"></div>
+        <div class="card mt-1">
+          <h3>ตารางเปรียบเทียบ Hyperparameter Tuning (Exp 1 – Exp 5)</h3>
+          <div class="table-wrap"><table id="experimentsTable"></table></div>
+        </div>
+        <div class="grid-2 mt-1">
+          <div class="card">
+            <h3>เปรียบเทียบ Validation &amp; Test Metrics</h3>
+            <div class="chart-wrap"><canvas id="expCompareChart"></canvas></div>
+          </div>
+          <div class="card">
+            <h3>Epoch Loss &amp; mAP Curve (<code>results.csv</code>)</h3>
+            <div class="chart-wrap"><canvas id="epochCurveChart"></canvas></div>
+          </div>
+        </div>
+        <h3 class="section-heading">📈 Lecture W06 T12 Evaluation Plots (Winning Model)</h3>
+        <div id="bestRunPlotsGrid" class="gallery-grid cols-2"></div>
+        <h3 class="section-heading">🧪 Test Set Evaluation Plots (57 Images)</h3>
+        <div id="bestTestPlotsGrid" class="gallery-grid cols-2"></div>
+      </section>
+
+      <!-- TAB: EXPORT & WORKFLOW -->
+      <section id="tab-export" class="tab-panel">
+        <div id="exportCards" class="grid-2"></div>
+        <div class="card mt-1">
+          <div class="card-head">
+            <h3>⚡ Live CPU Benchmark: PyTorch (.pt) vs ONNX (.onnx)</h3>
+            <button id="runBenchmarkBtn" class="btn btn-primary">🏃 Run Benchmark (5 runs each)</button>
+          </div>
+          <div id="benchmarkResult"></div>
+        </div>
+        <div class="card mt-1">
+          <h3>Project Workflow (BOI-STEM++ / SUT)</h3>
+          <div class="workflow-grid">
+            <div class="wf-card"><b>Step 1 • Topic Selection</b><br />เลือกหัวข้อ People Detection สำหรับงานตรวจจับและนับจำนวนคน</div>
+            <div class="wf-card"><b>Step 2 • Data Labeling</b><br />ใช้ People Dataset v1 จาก Roboflow (471 ภาพ, 2,032 annotations)</div>
+            <div class="wf-card"><b>Step 3 • Model Training</b><br />Train 69% (326) / Valid 19% (88) / Test 12% (57)</div>
+            <div class="wf-card"><b>Step 4 • High-Recall Tuning</b><br />เพิ่มการจูน Exp 4–5 ที่ 640px (freeze backbone + aug) เพื่อเพิ่ม Recall คนตัวเล็ก/แสงน้อย</div>
+            <div class="wf-card"><b>Step 5 • Model Exporting</b><br />ส่งออกทั้ง <code>models/best.pt</code> และ <code>models/best.onnx</code></div>
+            <div class="wf-card"><b>Step 6 • Rust Web App</b><br />ให้บริการผ่าน <strong>Rust (Axum + Tokio)</strong> พร้อม Video Pipeline และ Live Webcam</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

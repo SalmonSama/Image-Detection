@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import base64
+import io
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.inference import (  # noqa: E402
+    compute_image_match_stats,
+    draw_ground_truth,
+    load_model,
+    load_yolo_ground_truth,
+    predict_image,
+    predict_image_tiled,
+)
+
+MODELS_DIR = ROOT / "models"
+DATASET_DIR = ROOT / "dataset" / "People-1"
+EXPERIMENTS_PATH = ROOT / "artifacts" / "experiments.json"
+
+_MODEL_CACHE: dict[tuple[str, float], object] = {}
+
+
+def _resolve_model(model_key: str) -> tuple[str, bool, bool]:
+    """Return (path_or_name, is_onnx, filter_person_only)."""
+    if model_key == "best_pt":
+        return str(MODELS_DIR / "best.pt"), False, False
+    if model_key == "best_onnx":
+        return str(MODELS_DIR / "best.onnx"), True, False
+    if model_key == "yolo26s_coco":
+        return str(ROOT / "yolo26s.pt"), False, True
+    if model_key == "yolo26n_coco":
+        return str(ROOT / "yolo26n.pt"), False, True
+    # Fallback to custom path if exists
+    p = Path(model_key)
+    if p.exists():
+        return str(p), p.suffix.lower() == ".onnx", False
+    return str(MODELS_DIR / "best.pt"), False, False
+
+
+def _get_onnx_imgsz() -> int:
+    if EXPERIMENTS_PATH.exists():
+        try:
+            data = json.loads(EXPERIMENTS_PATH.read_text(encoding="utf-8"))
+            return int(data.get("export", {}).get("onnx_imgsz", 640))
+        except Exception:
+            pass
+    return 640
+
+
+def _get_model(path_str: str):
+    p = Path(path_str)
+    mtime = p.stat().st_mtime if p.exists() else 0.0
+    key = (path_str, mtime)
+    if key not in _MODEL_CACHE:
+        # Remove older versions of the same path
+        for k in [k for k in _MODEL_CACHE if k[0] == path_str]:
+            del _MODEL_CACHE[k]
+        _MODEL_CACHE[key] = load_model(path_str)
+    return _MODEL_CACHE[key]
+
+
+def _rgb_to_b64_png(img_rgb: np.ndarray) -> str:
+    buf = io.BytesIO()
+    Image.fromarray(img_rgb).save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _run_predict(req: dict) -> dict:
+    model_key = str(req.get("model_key", "best_pt"))
+    path_str, is_onnx, filter_person = _resolve_model(model_key)
+    conf = float(req.get("conf", 0.25))
+    iou = float(req.get("iou", 0.45))
+    req_imgsz = int(req.get("imgsz", 640))
+    imgsz = _get_onnx_imgsz() if is_onnx else req_imgsz
+    tiled = bool(req.get("tiled", False))
+    box_thickness = int(req.get("box_thickness", 2))
+    show_labels = bool(req.get("show_labels", True))
+    show_conf = bool(req.get("show_conf", True))
+    crowd_alert = int(req.get("crowd_alert", 5))
+
+    image_path = Path(req["image_path"])
+    img_rgb = np.array(Image.open(image_path).convert("RGB"))
+    model = _get_model(path_str)
+
+    fn = predict_image_tiled if tiled else predict_image
+    annotated_rgb, dets, infer_ms = fn(
+        model=model,
+        image_rgb=img_rgb,
+        conf=conf,
+        iou=iou,
+        imgsz=imgsz,
+        filter_person_only=filter_person,
+        box_thickness=box_thickness,
+        show_labels=show_labels,
+        show_conf=show_conf,
+    )
+
+    output_path = req.get("output_path")
+    if output_path:
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(annotated_rgb).save(output_path, format="PNG")
+
+    avg_conf = float(np.mean([d["confidence"] for d in dets])) if dets else 0.0
+    return {
+        "ok": True,
+        "model_key": model_key,
+        "model_path": Path(path_str).name,
+        "imgsz_used": imgsz,
+        "tiled": tiled,
+        "count": len(dets),
+        "avg_conf": round(avg_conf, 4),
+        "inference_ms": infer_ms,
+        "crowd_alert": len(dets) >= crowd_alert,
+        "detections": dets,
+        "width": int(img_rgb.shape[1]),
+        "height": int(img_rgb.shape[0]),
+        "annotated_b64": _rgb_to_b64_png(annotated_rgb),
+    }
+
+
+def _run_compare_test(req: dict) -> dict:
+    filename = str(req["filename"])
+    if "/" in filename or "\\" in filename or ".." in filename:
+        return {"ok": False, "error": "Invalid filename"}
+    img_path = DATASET_DIR / "test" / "images" / filename
+    if not img_path.exists():
+        return {"ok": False, "error": f"Test image not found: {filename}"}
+    lbl_path = DATASET_DIR / "test" / "labels" / f"{img_path.stem}.txt"
+
+    img_rgb = np.array(Image.open(img_path).convert("RGB"))
+    h, w = img_rgb.shape[:2]
+    box_thickness = int(req.get("box_thickness", 2))
+    show_labels = bool(req.get("show_labels", True))
+    show_conf = bool(req.get("show_conf", True))
+    gt_boxes = load_yolo_ground_truth(lbl_path, w, h)
+    gt_canvas = draw_ground_truth(img_rgb, gt_boxes, box_thickness=box_thickness, show_labels=show_labels)
+
+    model_key = str(req.get("model_key", "best_pt"))
+    path_str, is_onnx, filter_person = _resolve_model(model_key)
+    conf = float(req.get("conf", 0.25))
+    iou = float(req.get("iou", 0.45))
+    req_imgsz = int(req.get("imgsz", 640))
+    imgsz = _get_onnx_imgsz() if is_onnx else req_imgsz
+    tiled = bool(req.get("tiled", False))
+    model = _get_model(path_str)
+
+    fn = predict_image_tiled if tiled else predict_image
+    pred_canvas, dets, infer_ms = fn(
+        model=model,
+        image_rgb=img_rgb,
+        conf=conf,
+        iou=iou,
+        imgsz=imgsz,
+        filter_person_only=filter_person,
+        box_thickness=box_thickness,
+        show_labels=show_labels,
+        show_conf=show_conf,
+    )
+    match = compute_image_match_stats([d["bbox"] for d in dets], gt_boxes, iou_thresh=0.5)
+    return {
+        "ok": True,
+        "filename": filename,
+        "gt_count": len(gt_boxes),
+        "pred_count": len(dets),
+        "inference_ms": infer_ms,
+        "imgsz_used": imgsz,
+        "match": match,
+        "detections": dets,
+        "gt_b64": _rgb_to_b64_png(gt_canvas),
+        "pred_b64": _rgb_to_b64_png(pred_canvas),
+    }
+
+
+def _run_benchmark(_req: dict) -> dict:
+    test_imgs = sorted((DATASET_DIR / "test" / "images").glob("*.jpg"))
+    pt_path = MODELS_DIR / "best.pt"
+    onnx_path = MODELS_DIR / "best.onnx"
+    if not test_imgs or not pt_path.exists() or not onnx_path.exists():
+        return {"ok": False, "error": "Missing test images or models/best.pt / models/best.onnx"}
+
+    imgsz = _get_onnx_imgsz()
+    sample_rgb = np.array(Image.open(test_imgs[0]).convert("RGB"))
+    pt_model = _get_model(str(pt_path))
+    onnx_model = _get_model(str(onnx_path))
+
+    # Warmup
+    predict_image(pt_model, sample_rgb, imgsz=imgsz)
+    predict_image(onnx_model, sample_rgb, imgsz=imgsz)
+
+    pt_times = [predict_image(pt_model, sample_rgb, imgsz=imgsz)[2] for _ in range(5)]
+    onnx_times = [predict_image(onnx_model, sample_rgb, imgsz=imgsz)[2] for _ in range(5)]
+
+    return {
+        "ok": True,
+        "imgsz": imgsz,
+        "sample_image": test_imgs[0].name,
+        "results": [
+            {
+                "format": "PyTorch (.pt)",
+                "avg_ms": round(float(np.mean(pt_times)), 2),
+                "min_ms": round(float(min(pt_times)), 2),
+                "max_ms": round(float(max(pt_times)), 2),
+                "size_mb": round(pt_path.stat().st_size / (1024 * 1024), 2),
+            },
+            {
+                "format": "ONNX (.onnx)",
+                "avg_ms": round(float(np.mean(onnx_times)), 2),
+                "min_ms": round(float(min(onnx_times)), 2),
+                "max_ms": round(float(max(onnx_times)), 2),
+                "size_mb": round(onnx_path.stat().st_size / (1024 * 1024), 2),
+            },
+        ],
+    }
+
+
+def main() -> None:
+    # Ensure stdout only emits JSON lines (suppress stray prints inside libraries)
+    real_stdout = sys.stdout
+    sys.stdout = sys.stderr
+
+    def reply(obj: dict) -> None:
+        real_stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        real_stdout.flush()
+
+    for line in sys.stdin:
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            req = json.loads(raw)
+            op = req.get("op")
+            if op == "ping":
+                reply({"ok": True, "op": "ping"})
+            elif op == "predict_image":
+                reply(_run_predict(req))
+            elif op == "compare_test":
+                reply(_run_compare_test(req))
+            elif op == "benchmark":
+                reply(_run_benchmark(req))
+            else:
+                reply({"ok": False, "error": f"Unknown op: {op}"})
+        except Exception as exc:
+            reply({"ok": False, "error": str(exc)})
+
+
+if __name__ == "__main__":
+    main()

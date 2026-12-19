@@ -1,0 +1,20 @@
+# Build & runtime caches
+rust-web/target/
+__pycache__/
+*.pyc
+.vercel/
+.env
+.env.*
+
+# Large datasets, videos, models & training outputs
+dataset/
+video/
+models/
+runs/
+artifacts/video_outputs/
+*.pt
+*.onnx
+*.zip
+*.mp4
+*.avi
+*.mov

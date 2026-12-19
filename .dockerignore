@@ -1,0 +1,9 @@
+rust-web/target/
+runs/
+__pycache__/
+*.pyc
+*.zip
+*.ipynb
+artifacts/video_outputs/
+.git/
+.vercel/
