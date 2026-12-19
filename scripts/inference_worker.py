@@ -4,8 +4,10 @@ import base64
 import io
 import json
 import sys
+import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -44,7 +46,6 @@ def _resolve_model(model_key: str) -> tuple[str, bool, bool]:
         return str(ROOT / "yolo26s.pt"), False, True
     if model_key == "yolo26n_coco":
         return str(ROOT / "yolo26n.pt"), False, True
-    # Fallback to custom path if exists
     p = Path(model_key)
     if p.exists():
         return str(p), p.suffix.lower() == ".onnx", False
@@ -66,7 +67,6 @@ def _get_model(path_str: str):
     mtime = p.stat().st_mtime if p.exists() else 0.0
     key = (path_str, mtime)
     if key not in _MODEL_CACHE:
-        # Remove older versions of the same path
         for k in [k for k in _MODEL_CACHE if k[0] == path_str]:
             del _MODEL_CACHE[k]
         _MODEL_CACHE[key] = load_model(path_str)
@@ -79,10 +79,24 @@ def _rgb_to_b64_png(img_rgb: np.ndarray) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def _run_predict(req: dict) -> dict:
-    import time
-    import cv2
+def _decode_bgr_from_req(req: dict) -> np.ndarray | None:
+    b64 = req.get("image_b64")
+    if b64:
+        if "," in b64 and b64.startswith("data:"):
+            b64 = b64.split(",", 1)[1]
+        raw = base64.b64decode(b64)
+        arr = np.frombuffer(raw, dtype=np.uint8)
+        return cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    image_path = req.get("image_path")
+    if image_path:
+        p = Path(image_path)
+        if p.exists():
+            arr = np.frombuffer(p.read_bytes(), dtype=np.uint8)
+            return cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    return None
 
+
+def _run_predict(req: dict) -> dict:
     model_key = str(req.get("model_key", "best_pt"))
     path_str, is_onnx, filter_person = _resolve_model(model_key)
     conf = float(req.get("conf", 0.25))
@@ -96,16 +110,16 @@ def _run_predict(req: dict) -> dict:
     crowd_alert = int(req.get("crowd_alert", 5))
     return_image = bool(req.get("return_image", True))
 
-    image_path = Path(req["image_path"])
+    img_bgr = _decode_bgr_from_req(req)
+    if img_bgr is None:
+        return {"ok": False, "error": "Failed to decode image"}
+
+    h, w = img_bgr.shape[:2]
+    img_area = float(max(1, w * h))
     model = _get_model(path_str)
 
-    # Ultra-fast JSON-only path for 60 FPS canvas overlay webcam streaming
+    # Fast in-memory JSON-only path for smooth 60/144 FPS canvas overlay
     if not return_image and not tiled:
-        img_bgr = cv2.imread(str(image_path))
-        if img_bgr is None:
-            return {"ok": False, "error": "Failed to decode image"}
-        h, w = img_bgr.shape[:2]
-        img_area = float(max(1, w * h))
         t0 = time.perf_counter()
         res = model.predict(
             source=img_bgr,
@@ -169,9 +183,7 @@ def _run_predict(req: dict) -> dict:
             "annotated_b64": None,
         }
 
-    img_rgb = np.array(Image.open(image_path).convert("RGB"))
-    h, w = img_rgb.shape[:2]
-
+    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
     fn = predict_image_tiled if tiled else predict_image
     annotated_rgb, dets, infer_ms = fn(
         model=model,
@@ -281,7 +293,6 @@ def _run_benchmark(_req: dict) -> dict:
     pt_model = _get_model(str(pt_path))
     onnx_model = _get_model(str(onnx_path))
 
-    # Warmup
     predict_image(pt_model, sample_rgb, imgsz=imgsz)
     predict_image(onnx_model, sample_rgb, imgsz=imgsz)
 
@@ -312,11 +323,12 @@ def _run_benchmark(_req: dict) -> dict:
 
 
 def main() -> None:
-    # Ensure stdout only emits JSON lines (suppress stray prints inside libraries)
     real_stdout = sys.stdout
     sys.stdout = sys.stderr
 
-    def reply(obj: dict) -> None:
+    def reply(obj: dict, req_id=None) -> None:
+        if req_id is not None:
+            obj["req_id"] = req_id
         real_stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
         real_stdout.flush()
 
@@ -324,21 +336,23 @@ def main() -> None:
         raw = line.strip()
         if not raw:
             continue
+        req_id = None
         try:
             req = json.loads(raw)
+            req_id = req.get("req_id")
             op = req.get("op")
             if op == "ping":
-                reply({"ok": True, "op": "ping"})
+                reply({"ok": True, "op": "ping"}, req_id)
             elif op == "predict_image":
-                reply(_run_predict(req))
+                reply(_run_predict(req), req_id)
             elif op == "compare_test":
-                reply(_run_compare_test(req))
+                reply(_run_compare_test(req), req_id)
             elif op == "benchmark":
-                reply(_run_benchmark(req))
+                reply(_run_benchmark(req), req_id)
             else:
-                reply({"ok": False, "error": f"Unknown op: {op}"})
+                reply({"ok": False, "error": f"Unknown op: {op}"}, req_id)
         except Exception as exc:
-            reply({"ok": False, "error": str(exc)})
+            reply({"ok": False, "error": str(exc)}, req_id)
 
 
 if __name__ == "__main__":

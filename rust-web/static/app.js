@@ -9,13 +9,13 @@ let webcamInferenceBusy = false;
 let webcamRafId = null;
 let webcamTracks = [];
 let webcamProbeCanvas = null;
+let webcamSocket = null;
+let webcamWsPending = null;
 let webcamAiFpsEma = 0;
-let webcamLastInferTs = 0;
 let webcamRenderFrames = 0;
 let webcamRenderLastSec = 0;
 let webcamLatestCount = 0;
-let webcamLatestAvgConf = 0;
-let webcamLatestMs = 0;
+let webcamLastError = "";
 let selectedCustomVideo = null;
 let API_BASE = "";
 
@@ -159,11 +159,6 @@ function bindControls() {
   $("webcamSnapBtn").addEventListener("click", saveWebcamSnapshot);
   $("webcamLiveBtn").addEventListener("click", toggleWebcamLive);
   $("webcamStopBtn").addEventListener("click", stopWebcam);
-  if ($("webcamMirrorToggle")) {
-    $("webcamMirrorToggle").addEventListener("change", () => {
-      $("webcamStage").classList.toggle("mirrored", $("webcamMirrorToggle").checked);
-    });
-  }
 
   // Test Explorer
   $("testPrevBtn").addEventListener("click", () => moveTest(-1));
@@ -633,117 +628,210 @@ function drawBoxesOnCanvas(ctx, drawW, drawH, mirrored, controls, tracks, offset
   });
 }
 
-function renderWebcamOverlayLoop(ts) {
+function wsUrl(path) {
+  const httpFull = apiUrl(path);
+  if (/^https:\/\//i.test(httpFull)) return httpFull.replace(/^https:\/\//i, "wss://");
+  if (/^http:\/\//i.test(httpFull)) return httpFull.replace(/^http:\/\//i, "ws://");
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}${httpFull.startsWith("/") ? httpFull : "/" + httpFull}`;
+}
+
+function connectWebcamSocket() {
+  if (webcamSocket && (webcamSocket.readyState === WebSocket.OPEN || webcamSocket.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  try {
+    const ws = new WebSocket(wsUrl("/ws/webcam"));
+    ws.onopen = () => {
+      if ($("hudConn")) $("hudConn").textContent = "WS Live";
+    };
+    ws.onmessage = ev => {
+      if (webcamWsPending) {
+        const cb = webcamWsPending;
+        webcamWsPending = null;
+        try { cb.resolve(JSON.parse(ev.data)); } catch (e) { cb.reject(e); }
+      }
+    };
+    ws.onerror = () => {
+      if (webcamWsPending) {
+        const cb = webcamWsPending;
+        webcamWsPending = null;
+        cb.reject(new Error("ws error"));
+      }
+    };
+    ws.onclose = () => {
+      if ($("hudConn")) $("hudConn").textContent = "HTTP";
+      if (webcamWsPending) {
+        const cb = webcamWsPending;
+        webcamWsPending = null;
+        cb.reject(new Error("ws closed"));
+      }
+      webcamSocket = null;
+    };
+    webcamSocket = ws;
+  } catch {
+    webcamSocket = null;
+  }
+}
+
+function sendFrameOverWs(payload, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    if (!webcamSocket || webcamSocket.readyState !== WebSocket.OPEN) {
+      reject(new Error("ws not open"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (webcamWsPending) {
+        webcamWsPending = null;
+        reject(new Error("ws timeout"));
+      }
+    }, timeoutMs);
+    webcamWsPending = {
+      resolve: v => { clearTimeout(timer); resolve(v); },
+      reject: e => { clearTimeout(timer); reject(e); },
+    };
+    webcamSocket.send(JSON.stringify(payload));
+  });
+}
+
+function renderWebcamSingleCanvasLoop(ts) {
   if (!webcamStream) {
     webcamRafId = null;
     return;
   }
   const video = $("webcamVideo");
-  const canvas = $("webcamOverlay");
+  const canvas = $("webcamCanvas");
   const stage = $("webcamStage");
-  const rect = video.getBoundingClientRect();
 
-  if (rect.width > 0 && rect.height > 0) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const targetW = Math.round(rect.width * dpr);
-    const targetH = Math.round(rect.height * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
+  if (video.videoWidth > 0 && video.videoHeight > 0 && canvas) {
+    if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
     }
     const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, rect.width, rect.height);
+    const mirrored = $("webcamMirrorToggle") ? $("webcamMirrorToggle").checked : true;
 
-    // Smooth interpolation (lerp)
-    const lerpFactor = 0.38;
+    // 1. Draw live webcam video frame straight onto the single canvas
+    ctx.save();
+    if (mirrored) {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.restore();
+
+    // 2. Smoothly interpolate tracked bounding boxes (hold 700ms to prevent flicker)
     const now = performance.now();
-    webcamTracks = webcamTracks.filter(t => (now - t.lastSeen) < 650);
+    webcamTracks = webcamTracks.filter(t => (now - t.lastSeen) < 700);
+    const lerpFactor = 0.42;
     for (const t of webcamTracks) {
       for (let k = 0; k < 4; k++) {
         t.current[k] += (t.target[k] - t.current[k]) * lerpFactor;
       }
     }
 
+    // 3. Draw boxes & labels on the EXACT same canvas (zero z-index / alignment bugs!)
     const c = getControls();
-    const mirrored = $("webcamMirrorToggle") ? $("webcamMirrorToggle").checked : true;
-    const vr = getContainedVideoRect(video, rect.width, rect.height);
-    drawBoxesOnCanvas(ctx, vr.drawW, vr.drawH, mirrored, c, webcamTracks, vr.offsetX, vr.offsetY);
+    drawBoxesOnCanvas(ctx, canvas.width, canvas.height, mirrored, c, webcamTracks, 0, 0);
     stage.classList.toggle("alert", webcamLatestCount >= c.crowd_alert);
   }
 
-  // Update render FPS counter every second
   webcamRenderFrames += 1;
   if (!webcamRenderLastSec) webcamRenderLastSec = ts;
   if (ts - webcamRenderLastSec >= 1000) {
     const rFps = Math.round((webcamRenderFrames * 1000) / (ts - webcamRenderLastSec));
-    if ($("hudRenderFps")) $("hudRenderFps").textContent = `Video: ${rFps} FPS`;
+    if ($("hudRenderFps")) $("hudRenderFps").textContent = `Canvas: ${rFps} FPS`;
     webcamRenderFrames = 0;
     webcamRenderLastSec = ts;
   }
 
-  webcamRafId = requestAnimationFrame(renderWebcamOverlayLoop);
+  webcamRafId = requestAnimationFrame(renderWebcamSingleCanvasLoop);
 }
 
 async function runWebcamInferenceLoop() {
   if (!webcamProbeCanvas) webcamProbeCanvas = document.createElement("canvas");
   while (webcamLiveActive && webcamStream) {
     if (webcamInferenceBusy) {
-      await new Promise(r => setTimeout(r, 10));
+      await new Promise(r => setTimeout(r, 8));
       continue;
     }
     const video = $("webcamVideo");
     if (!video.videoWidth || !video.videoHeight) {
-      await new Promise(r => setTimeout(r, 30));
+      await new Promise(r => setTimeout(r, 25));
       continue;
     }
     webcamInferenceBusy = true;
     try {
       const c = getControls();
       const fastMode = $("webcamFastToggle") ? $("webcamFastToggle").checked : true;
+      const useFastModel = fastMode && (c.model === "best_pt" || c.model === "best_fast");
+      const activeModel = useFastModel ? "best_fast" : c.model;
       const targetImgsz = fastMode ? 320 : c.imgsz;
       const probeW = fastMode ? 320 : Math.min(640, video.videoWidth);
       const probeH = Math.max(180, Math.round((video.videoHeight / video.videoWidth) * probeW));
+
       webcamProbeCanvas.width = probeW;
       webcamProbeCanvas.height = probeH;
       webcamProbeCanvas.getContext("2d").drawImage(video, 0, 0, probeW, probeH);
 
-      const blob = await new Promise(res => webcamProbeCanvas.toBlob(res, "image/jpeg", fastMode ? 0.55 : 0.72));
-      if (!blob) {
-        webcamInferenceBusy = false;
-        continue;
+      const tReq = performance.now();
+      let data = null;
+
+      if (webcamSocket && webcamSocket.readyState === WebSocket.OPEN) {
+        const dataUrl = webcamProbeCanvas.toDataURL("image/jpeg", fastMode ? 0.55 : 0.72);
+        const image_b64 = dataUrl.split(",", 2)[1];
+        try {
+          data = await sendFrameOverWs({
+            image_b64,
+            model: activeModel,
+            conf: c.conf,
+            iou: c.iou,
+            imgsz: targetImgsz,
+            crowd_alert: c.crowd_alert,
+          });
+          if ($("hudConn")) $("hudConn").textContent = "WS Live";
+        } catch {
+          data = null;
+        }
       }
 
-      const fd = new FormData();
-      fd.append("file", blob, "probe.jpg");
-      fd.append("model", c.model);
-      fd.append("conf", String(c.conf));
-      fd.append("iou", String(c.iou));
-      fd.append("imgsz", String(targetImgsz));
-      fd.append("tiled", "false");
-      fd.append("crowd_alert", String(c.crowd_alert));
-      fd.append("return_image", "false");
-
-      const tReq = performance.now();
-      const res = await fetch(apiUrl("/api/predict/image"), { method: "POST", body: fd });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.ok) {
-          const rtt = performance.now() - tReq;
-          const instFps = rtt > 0 ? 1000 / rtt : 0;
-          webcamAiFpsEma = webcamAiFpsEma ? (webcamAiFpsEma * 0.72 + instFps * 0.28) : instFps;
-          webcamLastInferTs = performance.now();
-          webcamLatestCount = data.count;
-          webcamLatestAvgConf = data.avg_conf;
-          webcamLatestMs = data.inference_ms;
-          updateWebcamTracks(data.detections || [], data.width, data.height);
-
-          $("hudCount").textContent = `People: ${data.count}`;
-          $("hudAiFps").textContent = `AI: ${webcamAiFpsEma.toFixed(1)} FPS`;
-          $("hudLatency").textContent = `${data.inference_ms.toFixed(0)} ms (${data.imgsz_used}px)`;
-          $("webcamStats").textContent =
-            `Model: ${data.model_path} • Avg Conf: ${(data.avg_conf * 100).toFixed(0)}% • Round-trip: ${rtt.toFixed(0)} ms (JSON-only overlay)`;
+      if (!data) {
+        connectWebcamSocket();
+        const blob = await new Promise(res => webcamProbeCanvas.toBlob(res, "image/jpeg", fastMode ? 0.55 : 0.72));
+        if (!blob) continue;
+        const fd = new FormData();
+        fd.append("file", blob, "probe.jpg");
+        fd.append("model", activeModel);
+        fd.append("conf", String(c.conf));
+        fd.append("iou", String(c.iou));
+        fd.append("imgsz", String(targetImgsz));
+        fd.append("tiled", "false");
+        fd.append("crowd_alert", String(c.crowd_alert));
+        fd.append("return_image", "false");
+        const res = await fetch(apiUrl("/api/predict/image"), { method: "POST", body: fd });
+        if (res.ok) {
+          data = await res.json();
+          if ($("hudConn")) $("hudConn").textContent = "HTTP";
         }
+      }
+
+      if (data && data.ok) {
+        const rtt = performance.now() - tReq;
+        const instFps = rtt > 0 ? 1000 / rtt : 0;
+        webcamAiFpsEma = webcamAiFpsEma ? (webcamAiFpsEma * 0.7 + instFps * 0.3) : instFps;
+        webcamLatestCount = data.count;
+        webcamLastError = "";
+        updateWebcamTracks(data.detections || [], data.width, data.height);
+
+        $("hudCount").textContent = `People: ${data.count}`;
+        $("hudAiFps").textContent = `AI: ${webcamAiFpsEma.toFixed(1)} FPS`;
+        $("hudLatency").textContent = `${data.inference_ms.toFixed(0)} ms (${data.imgsz_used}px)`;
+        $("webcamStats").textContent =
+          `Model: ${data.model_path} • Avg Conf: ${(data.avg_conf * 100).toFixed(0)}% • Round-trip: ${rtt.toFixed(0)} ms`;
+      } else if (data && !data.ok) {
+        webcamLastError = data.error || "inference failed";
+        $("webcamStats").textContent = `⚠️ Error: ${webcamLastError}`;
+        await new Promise(r => setTimeout(r, 150));
       }
     } catch (err) {
       console.error("webcam inference error:", err);
@@ -757,13 +845,12 @@ async function runWebcamInferenceLoop() {
 async function startWebcam() {
   try {
     webcamStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 60 } },
+      video: { facingMode: "user", width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30, max: 60 } },
       audio: false,
     });
     const video = $("webcamVideo");
     video.srcObject = webcamStream;
     await video.play();
-    $("webcamStage").classList.toggle("mirrored", $("webcamMirrorToggle").checked);
     $("webcamArea").hidden = false;
     $("webcamStartBtn").hidden = true;
     $("webcamLiveBtn").hidden = false;
@@ -776,11 +863,13 @@ async function startWebcam() {
     webcamAiFpsEma = 0;
     webcamRenderFrames = 0;
     webcamRenderLastSec = 0;
+    webcamLatestCount = 0;
     webcamLiveActive = true;
     $("webcamLiveBtn").textContent = "⏸️ Pause AI";
 
+    connectWebcamSocket();
     if (webcamRafId) cancelAnimationFrame(webcamRafId);
-    webcamRafId = requestAnimationFrame(renderWebcamOverlayLoop);
+    webcamRafId = requestAnimationFrame(renderWebcamSingleCanvasLoop);
     runWebcamInferenceLoop();
   } catch (err) {
     alert("Unable to access webcam: " + err.message);
@@ -788,26 +877,11 @@ async function startWebcam() {
 }
 
 function saveWebcamSnapshot() {
-  const video = $("webcamVideo");
-  if (!video.videoWidth || !video.videoHeight) return;
-  const out = document.createElement("canvas");
-  out.width = video.videoWidth;
-  out.height = video.videoHeight;
-  const ctx = out.getContext("2d");
-  const mirrored = $("webcamMirrorToggle") ? $("webcamMirrorToggle").checked : true;
-  if (mirrored) {
-    ctx.save();
-    ctx.translate(out.width, 0);
-    ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, out.width, out.height);
-    ctx.restore();
-  } else {
-    ctx.drawImage(video, 0, 0, out.width, out.height);
-  }
-  drawBoxesOnCanvas(ctx, out.width, out.height, mirrored, getControls(), webcamTracks);
+  const canvas = $("webcamCanvas");
+  if (!canvas || !canvas.width) return;
   const link = document.createElement("a");
   link.download = `webcam_people_${Date.now()}.png`;
-  link.href = out.toDataURL("image/png");
+  link.href = canvas.toDataURL("image/png");
   link.click();
 }
 
@@ -815,6 +889,7 @@ function toggleWebcamLive() {
   webcamLiveActive = !webcamLiveActive;
   $("webcamLiveBtn").textContent = webcamLiveActive ? "⏸️ Pause AI" : "▶️ Resume AI";
   if (webcamLiveActive && webcamStream) {
+    connectWebcamSocket();
     runWebcamInferenceLoop();
   }
 }
@@ -822,6 +897,11 @@ function toggleWebcamLive() {
 function stopWebcam() {
   webcamLiveActive = false;
   webcamTracks = [];
+  if (webcamSocket) {
+    try { webcamSocket.close(); } catch {}
+    webcamSocket = null;
+  }
+  webcamWsPending = null;
   if (webcamRafId) {
     cancelAnimationFrame(webcamRafId);
     webcamRafId = null;

@@ -1,10 +1,14 @@
 use axum::{
-    extract::{DefaultBodyLimit, Multipart, Path as AxumPath, Query, State},
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        DefaultBodyLimit, Multipart, Path as AxumPath, Query, State,
+    },
     http::{header, StatusCode},
     response::{Html, IntoResponse, Json, Response},
     routing::{get, post},
     Router,
 };
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -12,18 +16,17 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Arc,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
-    sync::Mutex,
+    sync::{mpsc, oneshot},
 };
 use tower_http::{cors::CorsLayer, services::ServeDir};
 use uuid::Uuid;
 
 struct WorkerHandle {
-    _child: Child,
+    child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
 }
@@ -42,13 +45,22 @@ impl WorkerHandle {
         let stdin = child.stdin.take().expect("worker stdin");
         let stdout = BufReader::new(child.stdout.take().expect("worker stdout"));
         Ok(Self {
-            _child: child,
+            child,
             stdin,
             stdout,
         })
     }
 
-    async fn call(&mut self, req: &Value) -> Result<Value, String> {
+    async fn kill(&mut self) {
+        let _ = self.child.kill().await;
+    }
+
+    async fn call(&mut self, req: &mut Value) -> Result<Value, String> {
+        let req_id = Uuid::new_v4().to_string();
+        if let Some(obj) = req.as_object_mut() {
+            obj.insert("req_id".to_string(), json!(req_id));
+        }
+
         let mut line = serde_json::to_string(req).map_err(|e| e.to_string())?;
         line.push('\n');
         self.stdin
@@ -69,32 +81,86 @@ impl WorkerHandle {
         if n == 0 {
             return Err("worker exited unexpectedly".to_string());
         }
-        serde_json::from_str::<Value>(resp_line.trim())
-            .map_err(|e| format!("worker invalid json: {e} | raw: {}", resp_line.trim()))
+        let val = serde_json::from_str::<Value>(resp_line.trim())
+            .map_err(|e| format!("worker invalid json: {e} | raw: {}", resp_line.trim()))?;
+
+        // Verify strict request-response correlation
+        let resp_id = val.get("req_id").and_then(|v| v.as_str()).unwrap_or("");
+        if resp_id != req_id {
+            return Err(format!("worker req_id mismatch: expected {req_id}, got {resp_id}"));
+        }
+        Ok(val)
     }
+}
+
+type WorkerMsg = (Value, oneshot::Sender<Result<Value, String>>);
+
+fn spawn_worker_actor(root: PathBuf) -> mpsc::Sender<WorkerMsg> {
+    let (tx, mut rx) = mpsc::channel::<WorkerMsg>(64);
+    tokio::spawn(async move {
+        let mut handle: Option<WorkerHandle> = match WorkerHandle::spawn(&root) {
+            Ok(h) => {
+                println!("[rust-web] persistent YOLO26 inference worker actor started");
+                Some(h)
+            }
+            Err(e) => {
+                eprintln!("[rust-web] warning: worker will start on first request: {e}");
+                None
+            }
+        };
+
+        while let Some((mut req, reply_tx)) = rx.recv().await {
+            if handle.is_none() {
+                match WorkerHandle::spawn(&root) {
+                    Ok(h) => handle = Some(h),
+                    Err(e) => {
+                        let _ = reply_tx.send(Err(format!("worker spawn error: {e}")));
+                        continue;
+                    }
+                }
+            }
+
+            let res = handle.as_mut().unwrap().call(&mut req).await;
+            let final_res = match res {
+                Ok(v) => Ok(v),
+                Err(err) => {
+                    eprintln!("[rust-web] restarting worker actor after error: {err}");
+                    if let Some(mut old) = handle.take() {
+                        old.kill().await;
+                    }
+                    match WorkerHandle::spawn(&root) {
+                        Ok(mut h) => {
+                            let retry = h.call(&mut req).await;
+                            handle = Some(h);
+                            retry
+                        }
+                        Err(e) => Err(format!("worker restart failed: {e}")),
+                    }
+                }
+            };
+            // Even if client disconnected and dropped reply_tx, the worker read already completed cleanly!
+            let _ = reply_tx.send(final_res);
+        }
+    });
+    tx
 }
 
 #[derive(Clone)]
 struct AppState {
     root: PathBuf,
-    worker: Arc<Mutex<Option<WorkerHandle>>>,
+    worker_tx: mpsc::Sender<WorkerMsg>,
 }
 
 impl AppState {
     async fn call_worker(&self, req: Value) -> Result<Value, String> {
-        let mut guard = self.worker.lock().await;
-        if guard.is_none() {
-            *guard = Some(WorkerHandle::spawn(&self.root).map_err(|e| e.to_string())?);
-        }
-        let first_try = guard.as_mut().unwrap().call(&req).await;
-        match first_try {
-            Ok(v) => Ok(v),
-            Err(err) => {
-                eprintln!("[rust-web] restarting worker after error: {err}");
-                *guard = Some(WorkerHandle::spawn(&self.root).map_err(|e| e.to_string())?);
-                guard.as_mut().unwrap().call(&req).await
-            }
-        }
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.worker_tx
+            .send((req, reply_tx))
+            .await
+            .map_err(|_| "worker actor closed".to_string())?;
+        reply_rx
+            .await
+            .map_err(|_| "worker reply dropped".to_string())?
     }
 }
 
@@ -106,7 +172,6 @@ fn resolve_app_root() -> PathBuf {
         }
     }
     if let Ok(exe) = env::current_exe() {
-        // rust-web/target/release/people-detection-web.exe -> climb to workspace root
         for anc in exe.ancestors() {
             if anc.join("dataset").exists() && anc.join("scripts").exists() {
                 return anc.to_path_buf();
@@ -196,7 +261,8 @@ async fn health_handler() -> Json<Value> {
     Json(json!({
         "status": "ok",
         "engine": "rust-axum",
-        "version": "1.0.0"
+        "version": "1.1.0",
+        "ws": true
     }))
 }
 
@@ -264,7 +330,6 @@ async fn overview_handler(State(state): State<AppState>) -> Json<Value> {
         }));
     }
 
-    // Scan project video/ folder
     let mut project_videos = Vec::new();
     let video_dir = state.root.join("video");
     if let Ok(entries) = fs::read_dir(&video_dir) {
@@ -299,7 +364,6 @@ async fn overview_handler(State(state): State<AppState>) -> Json<Value> {
         &state.root.join("artifacts").join("best_test_val"),
         "/artifacts/best_test_val",
     );
-
     let results_csv_path = state.root.join("artifacts").join("best_run").join("results.csv");
     let results_csv_url = if results_csv_path.exists() {
         Some("/artifacts/best_run/results.csv")
@@ -382,10 +446,7 @@ async fn predict_image_handler(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> Response {
-    let tmp_dir = env::temp_dir().join("people_det_rust_uploads");
-    let _ = fs::create_dir_all(&tmp_dir);
-
-    let mut uploaded_path: Option<PathBuf> = None;
+    let mut image_bytes: Option<Vec<u8>> = None;
     let mut model_key = "best_pt".to_string();
     let mut conf = 0.25_f64;
     let mut iou = 0.45_f64;
@@ -400,20 +461,10 @@ async fn predict_image_handler(
     while let Ok(Some(field)) = multipart.next_field().await {
         let name = field.name().unwrap_or("").to_string();
         if name == "file" {
-            let fname = field.file_name().unwrap_or("image.jpg").to_string();
-            let ext = Path::new(&fname)
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("jpg");
-            let data = match field.bytes().await {
-                Ok(b) => b,
+            match field.bytes().await {
+                Ok(b) => image_bytes = Some(b.to_vec()),
                 Err(e) => return api_error(StatusCode::BAD_REQUEST, format!("Upload read error: {e}")),
-            };
-            let p = tmp_dir.join(format!("{}.{}", Uuid::new_v4(), ext));
-            if let Err(e) = fs::write(&p, &data) {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("Write error: {e}"));
             }
-            uploaded_path = Some(p);
         } else if let Ok(val) = field.text().await {
             match name.as_str() {
                 "model" => model_key = val,
@@ -431,13 +482,13 @@ async fn predict_image_handler(
         }
     }
 
-    let Some(img_path) = uploaded_path else {
+    let Some(bytes) = image_bytes else {
         return api_error(StatusCode::BAD_REQUEST, "Missing image file field 'file'");
     };
 
     let req = json!({
         "op": "predict_image",
-        "image_path": img_path.to_string_lossy(),
+        "image_b64": B64.encode(bytes),
         "model_key": model_key,
         "conf": conf,
         "iou": iou,
@@ -450,12 +501,65 @@ async fn predict_image_handler(
         "return_image": return_image,
     });
 
-    let result = state.call_worker(req).await;
-    let _ = fs::remove_file(&img_path);
-
-    match result {
+    match state.call_worker(req).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn ws_webcam_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_webcam_socket(socket, state))
+}
+
+async fn handle_webcam_socket(mut socket: WebSocket, state: AppState) {
+    while let Some(Ok(msg)) = socket.recv().await {
+        match msg {
+            Message::Text(txt) => {
+                let Ok(payload) = serde_json::from_str::<Value>(&txt) else {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({"ok": false, "error": "invalid json"}).to_string().into(),
+                        ))
+                        .await;
+                    continue;
+                };
+                let Some(image_b64) = payload.get("image_b64").and_then(|v| v.as_str()) else {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({"ok": false, "error": "missing image_b64"}).to_string().into(),
+                        ))
+                        .await;
+                    continue;
+                };
+                let req = json!({
+                    "op": "predict_image",
+                    "image_b64": image_b64,
+                    "model_key": payload.get("model").and_then(|v| v.as_str()).unwrap_or("best_fast"),
+                    "conf": payload.get("conf").and_then(|v| v.as_f64()).unwrap_or(0.25),
+                    "iou": payload.get("iou").and_then(|v| v.as_f64()).unwrap_or(0.45),
+                    "imgsz": payload.get("imgsz").and_then(|v| v.as_i64()).unwrap_or(320),
+                    "tiled": false,
+                    "crowd_alert": payload.get("crowd_alert").and_then(|v| v.as_i64()).unwrap_or(5),
+                    "return_image": false,
+                });
+                let resp = match state.call_worker(req).await {
+                    Ok(v) => v,
+                    Err(e) => json!({ "ok": false, "error": e }),
+                };
+                if socket
+                    .send(Message::Text(resp.to_string().into()))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
     }
 }
 
@@ -690,16 +794,10 @@ async fn main() {
     let root = resolve_app_root();
     println!("[rust-web] workspace root: {}", root.display());
 
-    let worker = WorkerHandle::spawn(&root).ok();
-    if worker.is_some() {
-        println!("[rust-web] persistent YOLO26 inference worker started");
-    } else {
-        eprintln!("[rust-web] warning: worker will start on first inference request");
-    }
-
+    let worker_tx = spawn_worker_actor(root.clone());
     let state = AppState {
         root: root.clone(),
-        worker: Arc::new(Mutex::new(worker)),
+        worker_tx,
     };
 
     let app = Router::new()
@@ -713,6 +811,7 @@ async fn main() {
         .route("/api/video/process", post(video_process_handler))
         .route("/api/video/job/{id}", get(video_job_status_handler))
         .route("/api/benchmark", post(benchmark_handler))
+        .route("/ws/webcam", get(ws_webcam_handler))
         .nest_service("/static", ServeDir::new(root.join("rust-web").join("static")))
         .nest_service("/videos", ServeDir::new(root.join("video")))
         .nest_service("/artifacts", ServeDir::new(root.join("artifacts")))

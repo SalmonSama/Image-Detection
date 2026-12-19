@@ -206,7 +206,7 @@
           <button id="webcamStopBtn" class="btn btn-danger" hidden>⏹️ Stop Webcam</button>
           <label class="inline-check" id="webcamFastWrap" hidden>
             <input type="checkbox" id="webcamFastToggle" checked />
-            <span>⚡ Fast Live (320px)</span>
+            <span>⚡ Fast Live (YOLO26n • 320px)</span>
           </label>
           <label class="inline-check" id="webcamMirrorWrap" hidden>
             <input type="checkbox" id="webcamMirrorToggle" checked />
@@ -215,18 +215,19 @@
         </div>
 
         <div id="webcamArea" class="card" hidden>
-          <div id="webcamStage" class="webcam-stage mirrored">
-            <video id="webcamVideo" autoplay playsinline muted></video>
-            <canvas id="webcamOverlay"></canvas>
+          <div id="webcamStage" class="webcam-stage">
+            <video id="webcamVideo" autoplay playsinline muted class="sr-video"></video>
+            <canvas id="webcamCanvas"></canvas>
             <div class="webcam-hud">
               <span class="hud-chip hud-count" id="hudCount">People: 0</span>
               <span class="hud-chip" id="hudAiFps">AI: -- FPS</span>
               <span class="hud-chip" id="hudLatency">-- ms</span>
-              <span class="hud-chip hud-render" id="hudRenderFps">Video: 60 FPS</span>
+              <span class="hud-chip hud-render" id="hudRenderFps">Canvas: 60 FPS</span>
+              <span class="hud-chip" id="hudConn">WS</span>
             </div>
           </div>
           <div id="webcamStats" class="small muted" style="margin-top:0.55rem;text-align:center;">
-            Streaming live video at 60 FPS with smoothed JSON bounding-box overlay
+            Single-canvas 60+ FPS live webcam renderer with WebSocket JSON inference
           </div>
         </div>
 
