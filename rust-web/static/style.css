@@ -365,6 +365,82 @@ select {
   background: #f8fafc;
   display: block;
 }
+
+/* Smooth 60 FPS Live Webcam Stage */
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: #334155;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0.42rem 0.72rem;
+  cursor: pointer;
+}
+.inline-check input { accent-color: var(--orange); cursor: pointer; }
+.webcam-stage {
+  position: relative;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0f172a;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+  border: 3px solid transparent;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.webcam-stage.alert {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.22), 0 12px 32px rgba(15, 23, 42, 0.22);
+}
+.webcam-stage video {
+  width: 100%;
+  height: auto;
+  max-height: 68vh;
+  display: block;
+  object-fit: contain;
+}
+.webcam-stage.mirrored video {
+  transform: scaleX(-1);
+}
+.webcam-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.webcam-hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  z-index: 2;
+  pointer-events: none;
+}
+.hud-chip {
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(6px);
+  color: #f8fafc;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 0.26rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.hud-count {
+  background: rgba(234, 88, 12, 0.9);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+.hud-render {
+  background: rgba(16, 185, 129, 0.82);
+}
 .video-card {
   background: var(--surface);
   border: 1px solid var(--border);

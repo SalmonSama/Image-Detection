@@ -33,6 +33,11 @@ def _resolve_model(model_key: str) -> tuple[str, bool, bool]:
     """Return (path_or_name, is_onnx, filter_person_only)."""
     if model_key == "best_pt":
         return str(MODELS_DIR / "best.pt"), False, False
+    if model_key == "best_fast":
+        fast_p = MODELS_DIR / "best_fast.pt"
+        if fast_p.exists():
+            return str(fast_p), False, False
+        return str(MODELS_DIR / "best.pt"), False, False
     if model_key == "best_onnx":
         return str(MODELS_DIR / "best.onnx"), True, False
     if model_key == "yolo26s_coco":
@@ -75,6 +80,9 @@ def _rgb_to_b64_png(img_rgb: np.ndarray) -> str:
 
 
 def _run_predict(req: dict) -> dict:
+    import time
+    import cv2
+
     model_key = str(req.get("model_key", "best_pt"))
     path_str, is_onnx, filter_person = _resolve_model(model_key)
     conf = float(req.get("conf", 0.25))
@@ -86,10 +94,83 @@ def _run_predict(req: dict) -> dict:
     show_labels = bool(req.get("show_labels", True))
     show_conf = bool(req.get("show_conf", True))
     crowd_alert = int(req.get("crowd_alert", 5))
+    return_image = bool(req.get("return_image", True))
 
     image_path = Path(req["image_path"])
-    img_rgb = np.array(Image.open(image_path).convert("RGB"))
     model = _get_model(path_str)
+
+    # Ultra-fast JSON-only path for 60 FPS canvas overlay webcam streaming
+    if not return_image and not tiled:
+        img_bgr = cv2.imread(str(image_path))
+        if img_bgr is None:
+            return {"ok": False, "error": "Failed to decode image"}
+        h, w = img_bgr.shape[:2]
+        img_area = float(max(1, w * h))
+        t0 = time.perf_counter()
+        res = model.predict(
+            source=img_bgr,
+            conf=conf,
+            iou=iou,
+            imgsz=imgsz,
+            device="cpu",
+            verbose=False,
+        )[0]
+        infer_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        names = res.names or {}
+        boxes = res.boxes
+        dets: list[dict] = []
+        if boxes is not None and len(boxes) > 0:
+            xyxy_arr = boxes.xyxy.cpu().numpy()
+            conf_arr = boxes.conf.cpu().numpy()
+            cls_arr = boxes.cls.cpu().numpy().astype(int)
+            order = np.argsort(-conf_arr)
+            det_idx = 1
+            for k in order:
+                cls_id = int(cls_arr[k])
+                cls_name = str(names.get(cls_id, cls_id))
+                if filter_person and cls_name.lower() != "person":
+                    continue
+                x1, y1, x2, y2 = [float(v) for v in xyxy_arr[k]]
+                bw = max(0.0, x2 - x1)
+                bh = max(0.0, y2 - y1)
+                dets.append(
+                    {
+                        "id": det_idx,
+                        "class_id": cls_id,
+                        "class_name": "Person" if cls_name.lower() == "person" else cls_name,
+                        "confidence": round(float(conf_arr[k]), 4),
+                        "bbox": [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
+                        "bbox_norm": [
+                            round(max(0.0, min(1.0, x1 / w)), 4),
+                            round(max(0.0, min(1.0, y1 / h)), 4),
+                            round(max(0.0, min(1.0, x2 / w)), 4),
+                            round(max(0.0, min(1.0, y2 / h)), 4),
+                        ],
+                        "width_px": round(bw, 1),
+                        "height_px": round(bh, 1),
+                        "area_pct": round((bw * bh) / img_area * 100.0, 2),
+                    }
+                )
+                det_idx += 1
+        avg_conf = float(np.mean([d["confidence"] for d in dets])) if dets else 0.0
+        return {
+            "ok": True,
+            "model_key": model_key,
+            "model_path": Path(path_str).name,
+            "imgsz_used": imgsz,
+            "tiled": False,
+            "count": len(dets),
+            "avg_conf": round(avg_conf, 4),
+            "inference_ms": infer_ms,
+            "crowd_alert": len(dets) >= crowd_alert,
+            "detections": dets,
+            "width": int(w),
+            "height": int(h),
+            "annotated_b64": None,
+        }
+
+    img_rgb = np.array(Image.open(image_path).convert("RGB"))
+    h, w = img_rgb.shape[:2]
 
     fn = predict_image_tiled if tiled else predict_image
     annotated_rgb, dets, infer_ms = fn(
@@ -103,9 +184,17 @@ def _run_predict(req: dict) -> dict:
         show_labels=show_labels,
         show_conf=show_conf,
     )
+    for d in dets:
+        x1, y1, x2, y2 = d["bbox"]
+        d["bbox_norm"] = [
+            round(max(0.0, min(1.0, x1 / w)), 4),
+            round(max(0.0, min(1.0, y1 / h)), 4),
+            round(max(0.0, min(1.0, x2 / w)), 4),
+            round(max(0.0, min(1.0, y2 / h)), 4),
+        ]
 
     output_path = req.get("output_path")
-    if output_path:
+    if return_image and output_path:
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         Image.fromarray(annotated_rgb).save(output_path, format="PNG")
 
@@ -121,9 +210,9 @@ def _run_predict(req: dict) -> dict:
         "inference_ms": infer_ms,
         "crowd_alert": len(dets) >= crowd_alert,
         "detections": dets,
-        "width": int(img_rgb.shape[1]),
-        "height": int(img_rgb.shape[0]),
-        "annotated_b64": _rgb_to_b64_png(annotated_rgb),
+        "width": int(w),
+        "height": int(h),
+        "annotated_b64": _rgb_to_b64_png(annotated_rgb) if return_image else None,
     }
 
 

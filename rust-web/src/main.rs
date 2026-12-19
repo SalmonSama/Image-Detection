@@ -222,6 +222,17 @@ async fn overview_handler(State(state): State<AppState>) -> Json<Value> {
             "url": "/models/best.pt",
         }));
     }
+    let best_fast = state.root.join("models").join("best_fast.pt");
+    if best_fast.exists() {
+        models.push(json!({
+            "key": "best_fast",
+            "label": "Fast Live YOLO26n (models/best_fast.pt • 40+ FPS)",
+            "format": "PyTorch (.pt)",
+            "is_onnx": false,
+            "size_mb": file_size_mb(&best_fast),
+            "url": "/models/best_fast.pt",
+        }));
+    }
     let best_onnx = state.root.join("models").join("best.onnx");
     if best_onnx.exists() {
         models.push(json!({
@@ -384,6 +395,7 @@ async fn predict_image_handler(
     let mut box_thickness = 2_i64;
     let mut show_labels = true;
     let mut show_conf = true;
+    let mut return_image = true;
 
     while let Ok(Some(field)) = multipart.next_field().await {
         let name = field.name().unwrap_or("").to_string();
@@ -413,6 +425,7 @@ async fn predict_image_handler(
                 "box_thickness" => box_thickness = val.parse().unwrap_or(2),
                 "show_labels" => show_labels = val == "true" || val == "1",
                 "show_conf" => show_conf = val == "true" || val == "1",
+                "return_image" => return_image = val != "false" && val != "0",
                 _ => {}
             }
         }
@@ -434,6 +447,7 @@ async fn predict_image_handler(
         "box_thickness": box_thickness,
         "show_labels": show_labels,
         "show_conf": show_conf,
+        "return_image": return_image,
     });
 
     let result = state.call_worker(req).await;

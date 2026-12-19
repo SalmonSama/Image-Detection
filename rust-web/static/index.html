@@ -200,21 +200,33 @@
             📁 Upload Images (.jpg, .png, .webp)
             <input type="file" id="imageUploadInput" accept="image/*" multiple hidden />
           </label>
-          <button id="webcamStartBtn" class="btn btn-primary">📷 Start Webcam</button>
-          <button id="webcamSnapBtn" class="btn btn-secondary" hidden>📸 Capture Snapshot</button>
-          <button id="webcamLiveBtn" class="btn btn-accent" hidden>▶️ Auto Real-time</button>
+          <button id="webcamStartBtn" class="btn btn-primary">📷 Start Live Webcam</button>
+          <button id="webcamLiveBtn" class="btn btn-accent" hidden>⏸️ Pause AI</button>
+          <button id="webcamSnapBtn" class="btn btn-secondary" hidden>📸 Save Snapshot PNG</button>
           <button id="webcamStopBtn" class="btn btn-danger" hidden>⏹️ Stop Webcam</button>
+          <label class="inline-check" id="webcamFastWrap" hidden>
+            <input type="checkbox" id="webcamFastToggle" checked />
+            <span>⚡ Fast Live (320px)</span>
+          </label>
+          <label class="inline-check" id="webcamMirrorWrap" hidden>
+            <input type="checkbox" id="webcamMirrorToggle" checked />
+            <span>🪞 Mirror</span>
+          </label>
         </div>
 
-        <div id="webcamArea" class="grid-2" hidden>
-          <div class="card">
-            <h3>Live Camera Feed</h3>
-            <video id="webcamVideo" autoplay playsinline muted class="player-video"></video>
+        <div id="webcamArea" class="card" hidden>
+          <div id="webcamStage" class="webcam-stage mirrored">
+            <video id="webcamVideo" autoplay playsinline muted></video>
+            <canvas id="webcamOverlay"></canvas>
+            <div class="webcam-hud">
+              <span class="hud-chip hud-count" id="hudCount">People: 0</span>
+              <span class="hud-chip" id="hudAiFps">AI: -- FPS</span>
+              <span class="hud-chip" id="hudLatency">-- ms</span>
+              <span class="hud-chip hud-render" id="hudRenderFps">Video: 60 FPS</span>
+            </div>
           </div>
-          <div class="card">
-            <h3>Detection Result</h3>
-            <img id="webcamResultImg" class="preview-img" alt="Webcam Detection" />
-            <div id="webcamStats" class="small muted"></div>
+          <div id="webcamStats" class="small muted" style="margin-top:0.55rem;text-align:center;">
+            Streaming live video at 60 FPS with smoothed JSON bounding-box overlay
           </div>
         </div>
 
