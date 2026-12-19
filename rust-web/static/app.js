@@ -381,7 +381,7 @@ function renderVideoResult(j) {
   $("videoResultBox").hidden = false;
   $("videoKpis").innerHTML = [
     kpiHtml("Peak People", String(j.peak_people), j.source_name, ""),
-    kpiHtml("Avg People", Number(j.avg_people).toFixed(2), `${j.total_frames} frames total`, "purple"),
+    kpiHtml("Avg People", String(Math.round(Number(j.avg_people))), `${j.total_frames} frames total`, "purple"),
     kpiHtml("Avg Latency", `${Number(j.avg_latency_ms).toFixed(1)} ms`, `imgsz=${j.imgsz_used}${j.tiled ? " • Tiled" : ""}`, "sky"),
     kpiHtml("Effective FPS", Number(j.effective_fps).toFixed(1), `Stride=${j.frame_stride}`, "emerald"),
   ].join("");

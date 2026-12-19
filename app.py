@@ -540,7 +540,7 @@ with tab_video:
     if vid_res and Path(vid_res["output_path"]).exists():
         m1, m2, m3, m4 = st.columns(4)
         m1.markdown(kpi_card("Peak People", str(vid_res["peak_people"]), "สูงสุดใน 1 เฟรม", ""), unsafe_allow_html=True)
-        m2.markdown(kpi_card("Avg People", f"{vid_res['avg_people']:.2f}", f"ทั้งหมด {vid_res['total_frames']} เฟรม", "purple"), unsafe_allow_html=True)
+        m2.markdown(kpi_card("Avg People", f"{round(vid_res['avg_people'])}", f"ทั้งหมด {vid_res['total_frames']} เฟรม", "purple"), unsafe_allow_html=True)
         m3.markdown(kpi_card("Avg Latency", f"{vid_res['avg_latency_ms']:.1f} ms", f"ประมวลผล {vid_res['processed_frames']} เฟรม", "sky"), unsafe_allow_html=True)
         m4.markdown(kpi_card("Effective FPS", f"{vid_res['effective_fps']:.1f}", f"Stride={vid_res['frame_stride']}", "emerald"), unsafe_allow_html=True)
 
