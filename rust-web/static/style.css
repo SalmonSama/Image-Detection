@@ -476,6 +476,82 @@ tr.winner-row { background: #fff7ed; font-weight: 700; }
 .muted { color: var(--muted); }
 .small { font-size: 0.78rem; }
 
+/* Classification Report Grid */
+.cr-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+.cr-card {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-top: 3px solid #94a3b8;
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+}
+.cr-card.winner {
+  background: #fff7ed;
+  border-color: #fed7aa;
+  border-top-color: var(--orange);
+}
+.cr-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.55rem;
+}
+.cr-title { font-size: 0.9rem; font-weight: 800; color: var(--text); }
+.cr-sub { font-size: 0.74rem; color: var(--muted); }
+.cr-badges { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+.cr-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+}
+.cr-pill.tp { background: #d1fae5; color: #065f46; }
+.cr-pill.fp { background: #fee2e2; color: #991b1b; }
+.cr-pill.fn { background: #ede9fe; color: #5b21b6; }
+.cr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.cr-table th, .cr-table td {
+  padding: 0.42rem 0.65rem;
+  border-bottom: 1px solid #f1f5f9;
+  text-align: right;
+}
+.cr-table th:first-child, .cr-table td:first-child {
+  text-align: left;
+  font-weight: 600;
+  color: #334155;
+}
+.cr-table th {
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 700;
+}
+.cr-table tr.cr-sep td {
+  border-top: 2px solid #cbd5e1;
+  background: #fafafa;
+}
+.cr-table tr.cr-avg td {
+  background: #fafafa;
+  font-weight: 600;
+}
+.cr-table tr:last-child td { border-bottom: none; }
+
 @media (max-width: 1100px) {
   .layout { grid-template-columns: 1fr; }
   .sidebar { position: static; height: auto; }
@@ -483,7 +559,7 @@ tr.winner-row { background: #fff7ed; font-weight: 700; }
   .kpi-grid.cols-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
-  .grid-2, .grid-video-result, .video-cards-grid, .gallery-grid.cols-3, .gallery-grid.cols-2, .kpi-grid.cols-4, .kpi-grid.cols-3, .workflow-grid {
+  .grid-2, .grid-video-result, .video-cards-grid, .gallery-grid.cols-3, .gallery-grid.cols-2, .kpi-grid.cols-4, .kpi-grid.cols-3, .workflow-grid, .cr-grid {
     grid-template-columns: 1fr;
   }
 }

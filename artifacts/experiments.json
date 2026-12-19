@@ -92,7 +92,69 @@
         "total_ms": 19.31
       },
       "base_model": "yolo26n.pt",
-      "freeze": 0
+      "freeze": 0,
+      "classification_report": {
+        "val": {
+          "split": "valid",
+          "images": 88,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 287,
+          "fp": 68,
+          "fn": 60,
+          "person": {
+            "precision": 0.81,
+            "recall": 0.83,
+            "f1_score": 0.82,
+            "support": 347
+          },
+          "background_fp": 68,
+          "accuracy": 0.69,
+          "accuracy_support": 415,
+          "macro_avg": {
+            "precision": 0.81,
+            "recall": 0.83,
+            "f1_score": 0.82,
+            "support": 347
+          },
+          "weighted_avg": {
+            "precision": 0.81,
+            "recall": 0.83,
+            "f1_score": 0.82,
+            "support": 347
+          }
+        },
+        "test": {
+          "split": "test",
+          "images": 57,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 200,
+          "fp": 43,
+          "fn": 55,
+          "person": {
+            "precision": 0.82,
+            "recall": 0.78,
+            "f1_score": 0.8,
+            "support": 255
+          },
+          "background_fp": 43,
+          "accuracy": 0.67,
+          "accuracy_support": 298,
+          "macro_avg": {
+            "precision": 0.82,
+            "recall": 0.78,
+            "f1_score": 0.8,
+            "support": 255
+          },
+          "weighted_avg": {
+            "precision": 0.82,
+            "recall": 0.78,
+            "f1_score": 0.8,
+            "support": 255
+          }
+        }
+      }
     },
     {
       "name": "exp2_adamw_cosine",
@@ -134,7 +196,69 @@
         "total_ms": 17.32
       },
       "base_model": "yolo26n.pt",
-      "freeze": 0
+      "freeze": 0,
+      "classification_report": {
+        "val": {
+          "split": "valid",
+          "images": 88,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 292,
+          "fp": 59,
+          "fn": 55,
+          "person": {
+            "precision": 0.83,
+            "recall": 0.84,
+            "f1_score": 0.84,
+            "support": 347
+          },
+          "background_fp": 59,
+          "accuracy": 0.72,
+          "accuracy_support": 406,
+          "macro_avg": {
+            "precision": 0.83,
+            "recall": 0.84,
+            "f1_score": 0.84,
+            "support": 347
+          },
+          "weighted_avg": {
+            "precision": 0.83,
+            "recall": 0.84,
+            "f1_score": 0.84,
+            "support": 347
+          }
+        },
+        "test": {
+          "split": "test",
+          "images": 57,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 198,
+          "fp": 62,
+          "fn": 57,
+          "person": {
+            "precision": 0.76,
+            "recall": 0.78,
+            "f1_score": 0.77,
+            "support": 255
+          },
+          "background_fp": 62,
+          "accuracy": 0.62,
+          "accuracy_support": 317,
+          "macro_avg": {
+            "precision": 0.76,
+            "recall": 0.78,
+            "f1_score": 0.77,
+            "support": 255
+          },
+          "weighted_avg": {
+            "precision": 0.76,
+            "recall": 0.78,
+            "f1_score": 0.77,
+            "support": 255
+          }
+        }
+      }
     },
     {
       "name": "exp3_highres_adamw",
@@ -176,7 +300,69 @@
         "total_ms": 29.84
       },
       "base_model": "yolo26n.pt",
-      "freeze": 0
+      "freeze": 0,
+      "classification_report": {
+        "val": {
+          "split": "valid",
+          "images": 88,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 265,
+          "fp": 43,
+          "fn": 82,
+          "person": {
+            "precision": 0.86,
+            "recall": 0.76,
+            "f1_score": 0.81,
+            "support": 347
+          },
+          "background_fp": 43,
+          "accuracy": 0.68,
+          "accuracy_support": 390,
+          "macro_avg": {
+            "precision": 0.86,
+            "recall": 0.76,
+            "f1_score": 0.81,
+            "support": 347
+          },
+          "weighted_avg": {
+            "precision": 0.86,
+            "recall": 0.76,
+            "f1_score": 0.81,
+            "support": 347
+          }
+        },
+        "test": {
+          "split": "test",
+          "images": 57,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 191,
+          "fp": 39,
+          "fn": 64,
+          "person": {
+            "precision": 0.83,
+            "recall": 0.75,
+            "f1_score": 0.79,
+            "support": 255
+          },
+          "background_fp": 39,
+          "accuracy": 0.65,
+          "accuracy_support": 294,
+          "macro_avg": {
+            "precision": 0.83,
+            "recall": 0.75,
+            "f1_score": 0.79,
+            "support": 255
+          },
+          "weighted_avg": {
+            "precision": 0.83,
+            "recall": 0.75,
+            "f1_score": 0.79,
+            "support": 255
+          }
+        }
+      }
     },
     {
       "name": "exp4_yolo26n_640_frozen",
@@ -225,7 +411,69 @@
         "video2.mp4": 28.25,
         "video3.mp4": 13.75
       },
-      "video_avg_detections": 15.17
+      "video_avg_detections": 15.17,
+      "classification_report": {
+        "val": {
+          "split": "valid",
+          "images": 88,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 293,
+          "fp": 55,
+          "fn": 54,
+          "person": {
+            "precision": 0.84,
+            "recall": 0.84,
+            "f1_score": 0.84,
+            "support": 347
+          },
+          "background_fp": 55,
+          "accuracy": 0.73,
+          "accuracy_support": 402,
+          "macro_avg": {
+            "precision": 0.84,
+            "recall": 0.84,
+            "f1_score": 0.84,
+            "support": 347
+          },
+          "weighted_avg": {
+            "precision": 0.84,
+            "recall": 0.84,
+            "f1_score": 0.84,
+            "support": 347
+          }
+        },
+        "test": {
+          "split": "test",
+          "images": 57,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 215,
+          "fp": 50,
+          "fn": 40,
+          "person": {
+            "precision": 0.81,
+            "recall": 0.84,
+            "f1_score": 0.83,
+            "support": 255
+          },
+          "background_fp": 50,
+          "accuracy": 0.7,
+          "accuracy_support": 305,
+          "macro_avg": {
+            "precision": 0.81,
+            "recall": 0.84,
+            "f1_score": 0.83,
+            "support": 255
+          },
+          "weighted_avg": {
+            "precision": 0.81,
+            "recall": 0.84,
+            "f1_score": 0.83,
+            "support": 255
+          }
+        }
+      }
     },
     {
       "name": "exp5_yolo26s_640_frozen",
@@ -274,7 +522,69 @@
         "video2.mp4": 35.5,
         "video3.mp4": 12.0
       },
-      "video_avg_detections": 16.83
+      "video_avg_detections": 16.83,
+      "classification_report": {
+        "val": {
+          "split": "valid",
+          "images": 88,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 299,
+          "fp": 55,
+          "fn": 48,
+          "person": {
+            "precision": 0.84,
+            "recall": 0.86,
+            "f1_score": 0.85,
+            "support": 347
+          },
+          "background_fp": 55,
+          "accuracy": 0.74,
+          "accuracy_support": 402,
+          "macro_avg": {
+            "precision": 0.84,
+            "recall": 0.86,
+            "f1_score": 0.85,
+            "support": 347
+          },
+          "weighted_avg": {
+            "precision": 0.84,
+            "recall": 0.86,
+            "f1_score": 0.85,
+            "support": 347
+          }
+        },
+        "test": {
+          "split": "test",
+          "images": 57,
+          "conf_thresh": 0.25,
+          "iou_thresh": 0.5,
+          "tp": 217,
+          "fp": 41,
+          "fn": 38,
+          "person": {
+            "precision": 0.84,
+            "recall": 0.85,
+            "f1_score": 0.85,
+            "support": 255
+          },
+          "background_fp": 41,
+          "accuracy": 0.73,
+          "accuracy_support": 296,
+          "macro_avg": {
+            "precision": 0.84,
+            "recall": 0.85,
+            "f1_score": 0.85,
+            "support": 255
+          },
+          "weighted_avg": {
+            "precision": 0.84,
+            "recall": 0.85,
+            "f1_score": 0.85,
+            "support": 255
+          }
+        }
+      }
     }
   ]
 }

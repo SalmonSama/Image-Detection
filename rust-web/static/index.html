@@ -293,6 +293,22 @@
           <h3>Hyperparameter Tuning Comparison (Exp 1 – Exp 5)</h3>
           <div class="table-wrap"><table id="experimentsTable"></table></div>
         </div>
+        <div class="card mt-1">
+          <div class="card-head">
+            <div>
+              <h3>📋 Classification Report per Model</h3>
+              <p class="muted small" style="margin:0.15rem 0 0;">Evaluated at <code>conf=0.25</code>, <code>IoU≥0.50</code> • Detection Accuracy = <code>TP / (TP + FP + FN)</code></p>
+            </div>
+            <div class="inline-field">
+              <label for="crSplitSelect">Split:</label>
+              <select id="crSplitSelect">
+                <option value="val" selected>Validation Set (88 images)</option>
+                <option value="test">Test Set (57 images)</option>
+              </select>
+            </div>
+          </div>
+          <div id="classificationReportsGrid" class="cr-grid"></div>
+        </div>
         <div class="grid-2 mt-1">
           <div class="card">
             <h3>Validation &amp; Test Metrics Comparison</h3>

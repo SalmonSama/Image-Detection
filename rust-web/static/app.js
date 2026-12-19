@@ -171,6 +171,11 @@ function bindControls() {
   // Benchmark
   $("runBenchmarkBtn").addEventListener("click", runBenchmark);
 
+  // Classification report split selector
+  if ($("crSplitSelect")) {
+    $("crSplitSelect").addEventListener("change", renderClassificationReports);
+  }
+
   // Backend Connection controls (Vercel + Tunnel / HF Space)
   if ($("apiConnectBtn")) {
     $("apiConnectBtn").addEventListener("click", async () => {
@@ -684,6 +689,7 @@ async function renderTrainingSection() {
     return `<tr class="${win ? "winner-row" : ""}"><td>${win ? "🏆" : ""}</td><td>${r.label}</td><td>${r.base_model || "yolo26n.pt"}</td><td>${r.imgsz}</td><td>${r.epochs}</td><td>${r.freeze ?? 0}</td><td>${r.optimizer}</td><td>${r.val.precision.toFixed(3)}</td><td>${r.val.recall.toFixed(3)}</td><td>${r.val.f1.toFixed(3)}</td><td>${r.val.map50.toFixed(3)}</td><td>${r.val.map50_95.toFixed(3)}</td><td>${r.test.map50.toFixed(3)}</td><td>${r.test.recall.toFixed(3)}</td><td>${r.val.inference_ms.toFixed(1)}ms</td><td>${r.video_avg_detections ?? "-"}</td></tr>`;
   }).join("");
   $("experimentsTable").innerHTML = thead + `<tbody>${tbody}</tbody>`;
+  renderClassificationReports();
 
   if (window.Chart) {
     destroyChart("expCompare");
@@ -740,6 +746,51 @@ async function renderTrainingSection() {
   $("bestTestPlotsGrid").innerHTML = testPlots
     .map(p => `<div class="gallery-item"><img src="${apiUrl(p.url)}" /><div class="gallery-caption"><b>Test • ${p.name}</b></div></div>`)
     .join("");
+}
+
+function renderClassificationReports() {
+  const grid = $("classificationReportsGrid");
+  if (!grid || !appOverview || !appOverview.experiments) return;
+  const ex = appOverview.experiments;
+  const split = ($("crSplitSelect") && $("crSplitSelect").value) || "val";
+  const cards = (ex.experiments || []).map(r => {
+    const rep = r.classification_report && r.classification_report[split];
+    const isWin = r.name === ex.winner_name;
+    if (!rep) return "";
+    const p = rep.person;
+    const m = rep.macro_avg;
+    const w = rep.weighted_avg;
+    return `
+      <div class="cr-card ${isWin ? "winner" : ""}">
+        <div class="cr-head">
+          <div>
+            <div class="cr-title">${isWin ? "🏆 " : ""}${r.label}</div>
+            <div class="cr-sub"><code>${r.name}</code> • ${r.base_model || "yolo26n.pt"} • imgsz=${r.imgsz}</div>
+          </div>
+          <div class="cr-badges">
+            <span class="cr-pill tp">TP: ${rep.tp}</span>
+            <span class="cr-pill fp">FP: ${rep.fp}</span>
+            <span class="cr-pill fn">FN: ${rep.fn}</span>
+          </div>
+        </div>
+        <table class="cr-table">
+          <thead>
+            <tr><th></th><th>precision</th><th>recall</th><th>f1-score</th><th>support</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>0 (Person)</td><td>${p.precision.toFixed(2)}</td><td>${p.recall.toFixed(2)}</td><td>${p.f1_score.toFixed(2)}</td><td>${p.support}</td></tr>
+            <tr><td>background (FP)</td><td>-</td><td>-</td><td>-</td><td>${rep.background_fp}</td></tr>
+            <tr class="cr-sep"><td>accuracy</td><td></td><td></td><td>${rep.accuracy.toFixed(2)}</td><td>${rep.accuracy_support}</td></tr>
+            <tr class="cr-avg"><td>macro avg</td><td>${m.precision.toFixed(2)}</td><td>${m.recall.toFixed(2)}</td><td>${m.f1_score.toFixed(2)}</td><td>${m.support}</td></tr>
+            <tr class="cr-avg"><td>weighted avg</td><td>${w.precision.toFixed(2)}</td><td>${w.recall.toFixed(2)}</td><td>${w.f1_score.toFixed(2)}</td><td>${w.support}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }).filter(Boolean);
+  grid.innerHTML = cards.length
+    ? cards.join("")
+    : `<div class="muted small">Classification reports not generated yet. Run <code>python scripts/generate_classification_reports.py</code>.</div>`;
 }
 
 /* ================= EXPORT & BENCHMARK ================= */
