@@ -518,12 +518,21 @@ function boxIoU(a, b) {
   return uni > 0 ? inter / uni : 0;
 }
 
-function updateWebcamTracks(detections) {
+function updateWebcamTracks(detections, imgW = 1, imgH = 1) {
   const now = performance.now();
   const usedTracks = new Set();
 
   for (const det of detections) {
-    const bn = det.bbox_norm || [0, 0, 0, 0];
+    let bn = det.bbox_norm;
+    if (!bn && Array.isArray(det.bbox) && imgW > 0 && imgH > 0) {
+      bn = [
+        Math.max(0, Math.min(1, det.bbox[0] / imgW)),
+        Math.max(0, Math.min(1, det.bbox[1] / imgH)),
+        Math.max(0, Math.min(1, det.bbox[2] / imgW)),
+        Math.max(0, Math.min(1, det.bbox[3] / imgH)),
+      ];
+    }
+    if (!bn) continue;
     let bestIdx = -1;
     let bestIou = 0.25;
     for (let i = 0; i < webcamTracks.length; i++) {
@@ -554,11 +563,26 @@ function updateWebcamTracks(detections) {
     }
   }
 
-  // Keep missed tracks briefly (220ms) to avoid flicker
-  webcamTracks = webcamTracks.filter(t => (now - t.lastSeen) < 220);
+  // Hold tracks briefly (650ms) so network jitter never makes boxes blink off
+  webcamTracks = webcamTracks.filter(t => (now - t.lastSeen) < 650);
 }
 
-function drawBoxesOnCanvas(ctx, drawW, drawH, mirrored, controls, tracks) {
+function getContainedVideoRect(video, elemW, elemH) {
+  const vw = video.videoWidth || elemW;
+  const vh = video.videoHeight || elemH;
+  const videoAR = vw / vh;
+  const elemAR = elemW / elemH;
+  if (videoAR > elemAR) {
+    const drawW = elemW;
+    const drawH = elemW / videoAR;
+    return { offsetX: 0, offsetY: (elemH - drawH) / 2, drawW, drawH };
+  }
+  const drawH = elemH;
+  const drawW = elemH * videoAR;
+  return { offsetX: (elemW - drawW) / 2, offsetY: 0, drawW, drawH };
+}
+
+function drawBoxesOnCanvas(ctx, drawW, drawH, mirrored, controls, tracks, offsetX = 0, offsetY = 0) {
   const colors = ["#ea580c", "#7c3aed"];
   const lineW = Math.max(2, controls.box_thickness);
   const fontSize = Math.max(12, Math.min(18, Math.round(drawW / 55)));
@@ -567,13 +591,13 @@ function drawBoxesOnCanvas(ctx, drawW, drawH, mirrored, controls, tracks) {
 
   tracks.forEach((t, idx) => {
     const [nx1, ny1, nx2, ny2] = t.current;
-    let x1 = nx1 * drawW;
-    let x2 = nx2 * drawW;
-    const y1 = ny1 * drawH;
-    const y2 = ny2 * drawH;
+    let x1 = offsetX + nx1 * drawW;
+    let x2 = offsetX + nx2 * drawW;
+    const y1 = offsetY + ny1 * drawH;
+    const y2 = offsetY + ny2 * drawH;
     if (mirrored) {
-      const mx1 = drawW - x2;
-      const mx2 = drawW - x1;
+      const mx1 = offsetX + drawW - nx2 * drawW;
+      const mx2 = offsetX + drawW - nx1 * drawW;
       x1 = mx1;
       x2 = mx2;
     }
@@ -596,8 +620,8 @@ function drawBoxesOnCanvas(ctx, drawW, drawH, mirrored, controls, tracks) {
       const pillH = fontSize + 10;
       const textW = ctx.measureText(label).width;
       const pillW = textW + padX * 2;
-      const py = y1 - pillH >= 0 ? y1 - pillH : y1;
-      const px = Math.max(0, Math.min(drawW - pillW, x1));
+      const py = y1 - pillH >= offsetY ? y1 - pillH : y1 + 2;
+      const px = Math.max(offsetX, Math.min(offsetX + drawW - pillW, x1));
       ctx.fillStyle = color;
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(px, py, pillW, pillH, 5);
@@ -634,7 +658,7 @@ function renderWebcamOverlayLoop(ts) {
     // Smooth interpolation (lerp)
     const lerpFactor = 0.38;
     const now = performance.now();
-    webcamTracks = webcamTracks.filter(t => (now - t.lastSeen) < 220);
+    webcamTracks = webcamTracks.filter(t => (now - t.lastSeen) < 650);
     for (const t of webcamTracks) {
       for (let k = 0; k < 4; k++) {
         t.current[k] += (t.target[k] - t.current[k]) * lerpFactor;
@@ -643,7 +667,8 @@ function renderWebcamOverlayLoop(ts) {
 
     const c = getControls();
     const mirrored = $("webcamMirrorToggle") ? $("webcamMirrorToggle").checked : true;
-    drawBoxesOnCanvas(ctx, rect.width, rect.height, mirrored, c, webcamTracks);
+    const vr = getContainedVideoRect(video, rect.width, rect.height);
+    drawBoxesOnCanvas(ctx, vr.drawW, vr.drawH, mirrored, c, webcamTracks, vr.offsetX, vr.offsetY);
     stage.classList.toggle("alert", webcamLatestCount >= c.crowd_alert);
   }
 
@@ -711,7 +736,7 @@ async function runWebcamInferenceLoop() {
           webcamLatestCount = data.count;
           webcamLatestAvgConf = data.avg_conf;
           webcamLatestMs = data.inference_ms;
-          updateWebcamTracks(data.detections || []);
+          updateWebcamTracks(data.detections || [], data.width, data.height);
 
           $("hudCount").textContent = `People: ${data.count}`;
           $("hudAiFps").textContent = `AI: ${webcamAiFpsEma.toFixed(1)} FPS`;
